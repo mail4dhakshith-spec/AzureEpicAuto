@@ -1,101 +1,87 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  EXCEL_EVIDENCE_CHUNK_CHARS,
   isEvidenceFilename,
+  isExcelEvidenceReference,
   MAX_EVIDENCE_IMAGE_BYTES,
+  preparePaymentEvidence,
   readPaymentEvidence,
   removePaymentEvidence,
-  storePaymentEvidence,
 } from './paymentEvidence.js';
 
-test('stores supported image evidence as a compact Excel Base64 data URI', async () => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'ssn-payment-evidence-'));
+test('prepares image evidence as chunked Base64 workbook data', () => {
   const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  try {
-    const pngBuffer = Buffer.concat([pngSignature, Buffer.alloc(100)]);
-    const result = await storePaymentEvidence({
-      originalName: 'receipt.png',
-      dataBase64: pngBuffer.toString('base64'),
-      mediaType: 'image/png',
-    }, directory);
-    assert.match(result.evidenceFile, /^data:image\/png;base64,/);
-    assert.equal(result.evidenceName, 'receipt.png');
-    assert.equal(isEvidenceFilename(result.evidenceFile), false);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  const pngBuffer = Buffer.concat([pngSignature, Buffer.alloc(EXCEL_EVIDENCE_CHUNK_CHARS)]);
+  const prepared = preparePaymentEvidence({
+    originalName: 'receipt.png',
+    dataBase64: pngBuffer.toString('base64'),
+    mediaType: 'image/png',
+  });
+  assert.equal(isExcelEvidenceReference(prepared.evidenceFile), true);
+  assert.equal(prepared.evidenceName, 'receipt.png');
+  assert.ok(prepared.chunks.length > 1);
+  assert.ok(prepared.chunks.every((chunk) => chunk.length <= EXCEL_EVIDENCE_CHUNK_CHARS));
 });
 
 test('rejects unsupported, mismatched, oversized, and unsafe evidence files', async () => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'ssn-payment-evidence-invalid-'));
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  try {
-    await assert.rejects(storePaymentEvidence({ dataBase64: png.toString('base64'), mediaType: 'image/svg+xml' }, directory), /JPEG, PNG, or WebP/);
-    await assert.rejects(storePaymentEvidence({ dataBase64: png.toString('base64'), mediaType: 'image/jpeg' }, directory), /does not match its file type/);
-    const oversized = Buffer.alloc(MAX_EVIDENCE_IMAGE_BYTES + 1);
-    await assert.rejects(storePaymentEvidence({ dataBase64: oversized.toString('base64'), mediaType: 'image/png' }, directory), /allowed size/);
-    assert.equal(isEvidenceFilename('../secret.png'), false);
-    await removePaymentEvidence('../secret.png', directory);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  assert.throws(() => preparePaymentEvidence({ dataBase64: png.toString('base64'), mediaType: 'image/svg+xml' }), /JPEG, PNG, or WebP/);
+  assert.throws(() => preparePaymentEvidence({ dataBase64: png.toString('base64'), mediaType: 'image/jpeg' }), /does not match its file type/);
+  const oversized = Buffer.alloc(MAX_EVIDENCE_IMAGE_BYTES + 1);
+  assert.throws(() => preparePaymentEvidence({ dataBase64: oversized.toString('base64'), mediaType: 'image/png' }), /allowed size/);
+  assert.equal(isEvidenceFilename('../secret.png'), false);
 });
 
-test('stores, reads, and removes validated PDF evidence locally', async () => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'ssn-payment-evidence-pdf-'));
+test('reads chunked workbook evidence and verifies its original file type', async () => {
   const pdf = Buffer.from('%PDF-1.7\nPayment evidence\n%%EOF', 'ascii');
-  try {
-    const stored = await storePaymentEvidence({
-      originalName: 'payment-proof.pdf',
-      mediaType: 'application/pdf',
-      dataBase64: pdf.toString('base64'),
-    }, directory);
-    assert.equal(stored.evidenceName, 'payment-proof.pdf');
-    assert.match(stored.evidenceFile, /^[a-f0-9-]{36}\.pdf$/);
-
-    const evidence = await readPaymentEvidence(stored.evidenceFile, directory);
-    assert.equal(evidence.mediaType, 'application/pdf');
-    assert.deepEqual(evidence.buffer, pdf);
-
-    await removePaymentEvidence(stored.evidenceFile, directory);
-    await assert.rejects(readPaymentEvidence(stored.evidenceFile, directory));
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
-
-test('stores and reads Drive evidence using authenticated Drive references', async () => {
-  const pdf = Buffer.from('%PDF-1.7\nPayment evidence\n%%EOF', 'ascii');
-  let uploadedMetadata;
-  let deletedFileId;
-  const drive = {
-    files: {
-      create: async (request) => {
-        uploadedMetadata = request.requestBody;
-        return { data: { id: 'drive_file_123' } };
-      },
-      get: async (request) => request.alt === 'media'
-        ? { data: pdf }
-        : { data: { name: 'payment-proof.pdf', mimeType: 'application/pdf' } },
-      delete: async (request) => { deletedFileId = request.fileId; },
-    },
-  };
-  const stored = await storePaymentEvidence({
+  const prepared = preparePaymentEvidence({
     originalName: 'payment-proof.pdf',
     mediaType: 'application/pdf',
     dataBase64: pdf.toString('base64'),
-  }, '', drive, 'workbook_parent');
-  assert.equal(stored.evidenceFile, 'drive_drive_file_123');
-  assert.deepEqual(uploadedMetadata.parents, ['workbook_parent']);
-
-  const evidence = await readPaymentEvidence(stored.evidenceFile, '', drive);
+  });
+  const repository = {
+    readPaymentEvidenceData: async (evidenceId) => evidenceId === prepared.evidenceId
+      ? { fileName: prepared.fileName, mediaType: prepared.mediaType, dataBase64: prepared.chunks.join('') }
+      : null,
+  };
+  const evidence = await readPaymentEvidence(prepared.evidenceFile, repository, '');
   assert.equal(evidence.filename, 'payment-proof.pdf');
   assert.equal(evidence.mediaType, 'application/pdf');
   assert.deepEqual(evidence.buffer, pdf);
+});
 
-  await removePaymentEvidence(stored.evidenceFile, '', drive);
+test('reads and removes legacy Drive evidence references', async () => {
+  const pdf = Buffer.from('%PDF-1.7\nPayment evidence\n%%EOF', 'ascii');
+  let deletedFileId;
+  const drive = { files: {
+    get: async (request) => request.alt === 'media'
+      ? { data: pdf }
+      : { data: { name: 'payment-proof.pdf', mimeType: 'application/pdf' } },
+    delete: async (request) => { deletedFileId = request.fileId; },
+  } };
+  const evidence = await readPaymentEvidence('drive_drive_file_123', null, '', drive);
+  assert.equal(evidence.filename, 'payment-proof.pdf');
+  assert.equal(evidence.mediaType, 'application/pdf');
+  assert.deepEqual(evidence.buffer, pdf);
+  await removePaymentEvidence('drive_drive_file_123', null, '', drive);
   assert.equal(deletedFileId, 'drive_file_123');
+});
+
+test('continues reading and removing legacy local evidence files', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ssn-payment-evidence-legacy-'));
+  const pdf = Buffer.from('%PDF-1.7\nPayment evidence\n%%EOF', 'ascii');
+  const filename = '123e4567-e89b-12d3-a456-426614174012.pdf';
+  try {
+    await writeFile(path.join(directory, filename), pdf);
+    const evidence = await readPaymentEvidence(filename, null, directory);
+    assert.deepEqual(evidence.buffer, pdf);
+    await removePaymentEvidence(filename, null, directory);
+    await assert.rejects(readPaymentEvidence(filename, null, directory));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

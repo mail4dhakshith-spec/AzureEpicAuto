@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { Readable } from 'node:stream';
+import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 export const MAX_EVIDENCE_IMAGE_BYTES = 4 * 1024 * 1024;
 export const MAX_EVIDENCE_PDF_BYTES = 10 * 1024 * 1024;
-export const MAX_EXCEL_EVIDENCE_BASE64_CHARS = 24 * 1024;
+export const EXCEL_EVIDENCE_CHUNK_CHARS = 30_000;
 
 const EVIDENCE_TYPES = {
   'application/pdf': {
@@ -36,6 +35,7 @@ const EVIDENCE_TYPES = {
 
 const LOCAL_EVIDENCE_PATTERN = /^[a-f0-9-]{36}\.(pdf|jpg|png|webp)$/;
 const DRIVE_EVIDENCE_PATTERN = /^drive_([A-Za-z0-9_-]+)$/;
+const EXCEL_EVIDENCE_PATTERN = /^excel_([a-f0-9-]{36})$/;
 
 export function isEvidenceFilename(filename) {
   return typeof filename === 'string' && LOCAL_EVIDENCE_PATTERN.test(filename);
@@ -45,6 +45,10 @@ export function isDriveEvidenceReference(filename) {
   return typeof filename === 'string' && DRIVE_EVIDENCE_PATTERN.test(filename);
 }
 
+export function isExcelEvidenceReference(filename) {
+  return typeof filename === 'string' && EXCEL_EVIDENCE_PATTERN.test(filename);
+}
+
 export function isEvidenceDataUri(value) {
   return typeof value === 'string'
     && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]*={0,2}$/.test(value)
@@ -52,7 +56,7 @@ export function isEvidenceDataUri(value) {
 }
 
 export function isEvidenceReference(value) {
-  return isEvidenceDataUri(value) || isEvidenceFilename(value) || isDriveEvidenceReference(value);
+  return isEvidenceDataUri(value) || isEvidenceFilename(value) || isDriveEvidenceReference(value) || isExcelEvidenceReference(value);
 }
 
 function safeEvidenceName(originalName, definition) {
@@ -91,35 +95,22 @@ function decodeEvidence({ dataBase64, mediaType, originalName }) {
   return { file, mediaType, name: safeEvidenceName(originalName, definition), definition };
 }
 
-export async function storePaymentEvidence(upload, directory, drive = null, parentId = '') {
-  const { file, mediaType, name, definition } = decodeEvidence(upload || {});
-  if (drive) {
-    const response = await drive.files.create({
-      requestBody: {
-        name,
-        mimeType: mediaType,
-        description: 'SSN Treasury maintenance payment evidence',
-        ...(parentId ? { parents: [parentId] } : {}),
-      },
-      media: { mimeType: mediaType, body: Readable.from([file]) },
-      fields: 'id',
-      supportsAllDrives: true,
-    });
-    const fileId = response.data?.id;
-    if (!fileId || !/^[A-Za-z0-9_-]+$/.test(fileId)) {
-      throw new Error('Google Drive did not return a valid evidence file reference.');
-    }
-    return { evidenceFile: `drive_${fileId}`, evidenceName: name };
+export function preparePaymentEvidence(upload) {
+  const { file, mediaType, name } = decodeEvidence(upload || {});
+  const encoded = file.toString('base64');
+  const evidenceId = randomUUID();
+  const chunks = [];
+  for (let offset = 0; offset < encoded.length; offset += EXCEL_EVIDENCE_CHUNK_CHARS) {
+    chunks.push(encoded.slice(offset, offset + EXCEL_EVIDENCE_CHUNK_CHARS));
   }
-
-  const dataUri = `data:${mediaType};base64,${upload.dataBase64}`;
-  if (mediaType !== 'application/pdf' && dataUri.length <= MAX_EXCEL_EVIDENCE_BASE64_CHARS) {
-    return { evidenceFile: dataUri, evidenceName: name };
-  }
-  const filename = `${randomUUID()}${definition.extension}`;
-  await mkdir(directory, { recursive: true });
-  await writeFile(path.join(directory, filename), file, { flag: 'wx', mode: 0o600 });
-  return { evidenceFile: filename, evidenceName: name };
+  return {
+    evidenceFile: `excel_${evidenceId}`,
+    evidenceName: name,
+    evidenceId,
+    fileName: name,
+    mediaType,
+    chunks,
+  };
 }
 
 function definitionForFilename(filename) {
@@ -127,10 +118,21 @@ function definitionForFilename(filename) {
   return Object.values(EVIDENCE_TYPES).find((definition) => definition.acceptedExtensions.includes(extension));
 }
 
-export async function readPaymentEvidence(filename, directory, drive = null) {
+export async function readPaymentEvidence(filename, repository, directory, drive = null) {
   if (isEvidenceDataUri(filename)) {
     const [, mediaType, encoded] = filename.match(/^data:([^;]+);base64,(.*)$/);
     return { buffer: Buffer.from(encoded, 'base64'), mediaType, filename: '' };
+  }
+  if (isExcelEvidenceReference(filename)) {
+    const evidenceId = filename.match(EXCEL_EVIDENCE_PATTERN)[1];
+    const stored = await repository.readPaymentEvidenceData(evidenceId);
+    if (!stored) throw new Error('Evidence file not found.');
+    const { file, mediaType, name } = decodeEvidence({
+      dataBase64: stored.dataBase64,
+      mediaType: stored.mediaType,
+      originalName: stored.fileName,
+    });
+    return { buffer: file, mediaType, filename: name };
   }
   if (isDriveEvidenceReference(filename)) {
     if (!drive) throw new Error('Google Drive evidence storage is unavailable.');
@@ -165,8 +167,12 @@ export async function readPaymentEvidence(filename, directory, drive = null) {
   };
 }
 
-export async function removePaymentEvidence(filename, directory, drive = null) {
+export async function removePaymentEvidence(filename, repository, directory, drive = null) {
   if (isEvidenceDataUri(filename)) return;
+  if (isExcelEvidenceReference(filename)) {
+    await repository.removePaymentEvidenceData(filename.match(EXCEL_EVIDENCE_PATTERN)[1]);
+    return;
+  }
   if (isDriveEvidenceReference(filename)) {
     if (!drive) throw new Error('Google Drive evidence storage is unavailable.');
     await drive.files.delete({

@@ -7,6 +7,7 @@ import readExcelFile from 'read-excel-file/node';
 import writeExcelFile from 'write-excel-file/node';
 import { verifyPassword } from './auth.js';
 import { ExcelTreasuryRepository, QUARTERLY_MAINTENANCE_AMOUNT, SHEETS } from './excelRepository.js';
+import { preparePaymentEvidence, readPaymentEvidence } from './paymentEvidence.js';
 
 const admin = { id: 'admin-1', phone: '+15550000001', app_metadata: { role: 'admin' }, user_metadata: { full_name: 'Treasury Admin' } };
 const ownerHeadersWithoutPlotType = SHEETS.owners.headers.filter((header) => header !== 'PlotType');
@@ -568,8 +569,20 @@ test('allows an Admin to edit payment details and evidence while marking an unpa
     const payment = (await repository.generateQuarterlyMaintenance({
       ownerId: owner.id, phase: owner.phase, quarter: 'Q1', financialYear: '2026-27',
     }, admin)).created[0];
-    const evidenceFile = '123e4567-e89b-12d3-a456-426614174003.jpg';
-    const evidenceFile2 = `data:image/png;base64,${'A'.repeat(128)}`;
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff]);
+    const pdf = Buffer.from('%PDF-1.7\nPayment evidence\n%%EOF', 'ascii');
+    const preparedEvidence = [
+      preparePaymentEvidence({
+        originalName: 'admin-payment-proof.jpg',
+        mediaType: 'image/jpeg',
+        dataBase64: jpeg.toString('base64'),
+      }),
+      preparePaymentEvidence({
+        originalName: 'admin-payment-proof-2.pdf',
+        mediaType: 'application/pdf',
+        dataBase64: pdf.toString('base64'),
+      }),
+    ];
     const details = {
       ownerId: owner.id,
       title: payment.title,
@@ -588,17 +601,19 @@ test('allows an Admin to edit payment details and evidence while marking an unpa
 
     const updated = await repository.updateAdminMaintenanceDetails({
       ...details,
-      evidenceFile,
-      evidenceName: 'admin-payment-proof.jpg',
-      evidenceFile2,
-      evidenceName2: 'admin-payment-proof-2.png',
+      evidenceFile: preparedEvidence[0].evidenceFile,
+      evidenceName: preparedEvidence[0].evidenceName,
+      evidenceFile2: preparedEvidence[1].evidenceFile,
+      evidenceName2: preparedEvidence[1].evidenceName,
+      preparedEvidence,
     }, admin);
     assert.equal(updated.previousEvidenceFile, '');
-    assert.equal(updated.payment.evidenceFile, evidenceFile);
+    assert.equal(updated.payment.evidenceFile, preparedEvidence[0].evidenceFile);
     assert.equal(updated.payment.evidenceName, 'admin-payment-proof.jpg');
-    assert.equal(updated.payment.evidenceFile2, evidenceFile2);
-    assert.equal(updated.payment.evidenceName2, 'admin-payment-proof-2.png');
+    assert.equal(updated.payment.evidenceFile2, preparedEvidence[1].evidenceFile);
+    assert.equal(updated.payment.evidenceName2, 'admin-payment-proof-2.pdf');
     assert.equal(await repository.canAccessMaintenanceEvidence(updated.payment.evidenceFile2, admin), true);
+    assert.equal((await repository.readPaymentEvidenceData(preparedEvidence[1].evidenceId)).dataBase64, pdf.toString('base64'));
     assert.equal(updated.payment.paymentDate, '2026-11-12');
     assert.equal(updated.payment.paymentMethod, 'UPI');
     assert.equal(updated.payment.paidAmount, 1500);
@@ -865,6 +880,113 @@ test('preserves maintenance evidence names and references in the current workboo
   }
 });
 
+test('stores large maintenance evidence as Base64 chunks in the workbook and replaces old chunks', async () => {
+  await withRepository(async (repository, filePath) => {
+    const owner = await repository.createOwner(ownerInput('Evidence Owner', '+15551000046', 'Phase 1', 'A-46'), admin);
+    const ownerSession = { id: owner.id, app_metadata: { role: 'owner', ownerId: owner.id } };
+    const [payment] = (await repository.generateQuarterlyMaintenance({
+      ownerId: owner.id,
+      phase: owner.phase,
+      quarter: 'Q1',
+      financialYear: '2026-27',
+    }, admin)).created;
+    const firstPdf = Buffer.alloc(3_200_000);
+    Buffer.from('%PDF-1.7\n').copy(firstPdf);
+    const firstEvidence = preparePaymentEvidence({
+      originalName: 'first-receipt.pdf',
+      mediaType: 'application/pdf',
+      dataBase64: firstPdf.toString('base64'),
+    });
+    const details = {
+      title: payment.title,
+      quarter: payment.quarter,
+      paymentDate: '2026-04-02',
+      paymentMethod: 'UPI',
+      paidAmount: 1500,
+      preparedEvidence: [firstEvidence],
+      evidenceFile: firstEvidence.evidenceFile,
+      evidenceName: firstEvidence.evidenceName,
+    };
+
+    await repository.updateOwnerMaintenanceDetails(details, ownerSession);
+    const storedEvidence = await repository.readPaymentEvidenceData(firstEvidence.evidenceId);
+    assert.equal(storedEvidence.dataBase64, firstPdf.toString('base64'));
+    const workbook = await readExcelFile(filePath);
+    const evidenceRows = workbook.find((sheet) => sheet.sheet === SHEETS.paymentEvidence.name).data.slice(1);
+    assert.equal(evidenceRows.length, firstEvidence.chunks.length);
+    assert.ok(evidenceRows.every((row) => row[5].length <= 30_000));
+    const evidenceFile = await readPaymentEvidence(firstEvidence.evidenceFile, repository, '');
+    assert.deepEqual(evidenceFile.buffer, firstPdf);
+
+    await repository.updateMaintenanceStatus({
+      ownerId: owner.id,
+      title: payment.title,
+      quarter: payment.quarter,
+      status: 'Rejected',
+    }, admin);
+    const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const secondPng = Buffer.concat([pngSignature, Buffer.alloc(30_005, 1)]);
+    const secondEvidence = preparePaymentEvidence({
+      originalName: 'replacement-receipt.png',
+      mediaType: 'image/png',
+      dataBase64: secondPng.toString('base64'),
+    });
+    const replacement = await repository.updateOwnerMaintenanceDetails({
+      ...details,
+      preparedEvidence: [secondEvidence],
+      evidenceFile: secondEvidence.evidenceFile,
+      evidenceName: secondEvidence.evidenceName,
+    }, ownerSession);
+    assert.deepEqual(replacement.previousEvidenceFiles, [firstEvidence.evidenceFile]);
+    assert.equal(await repository.readPaymentEvidenceData(firstEvidence.evidenceId), null);
+    assert.equal((await repository.readPaymentEvidenceData(secondEvidence.evidenceId)).dataBase64, secondPng.toString('base64'));
+    const deleted = await repository.deleteMaintenance({
+      ownerId: owner.id,
+      title: payment.title,
+      quarter: payment.quarter,
+    }, admin);
+    assert.deepEqual(deleted.evidenceFiles, [secondEvidence.evidenceFile]);
+    assert.equal((await repository.read()).paymentEvidence.length, 0);
+  });
+});
+
+test('migrates legacy Maintenance sheets where Evidence File replaced the Evidence Name column', async () => {
+  for (const includeFinancialYear of [false, true]) {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'ssn-maintenance-evidence-header-'));
+    const filePath = path.join(directory, 'treasury.xlsx');
+    const headers = [
+      ...SHEETS.maintenance.headers.slice(0, 13),
+      'Evidence File',
+      ...(includeFinancialYear ? ['Financial Year'] : []),
+    ];
+    const paymentRow = [
+      'OWN-00012', 'Legacy Evidence Owner', 'Quarterly maintenance FY 2026-27', 'Q1', 'A-12', '1',
+      1500, 'Pending Approval', '2026-04-01', 'Admin', '2026-04-02', 'UPI', 'REF-12',
+      '123e4567-e89b-12d3-a456-426614174012.jpg',
+      ...(includeFinancialYear ? ['2026-27'] : []),
+    ];
+    try {
+      await writeExcelFile([
+        { sheet: SHEETS.owners.name, data: [SHEETS.owners.headers] },
+        { sheet: SHEETS.expenses.name, data: [SHEETS.expenses.headers] },
+        { sheet: SHEETS.maintenance.name, data: [headers, paymentRow] },
+      ]).toFile(filePath);
+      const repository = new ExcelTreasuryRepository(filePath);
+      await repository.initialize();
+
+      const payment = (await repository.read()).maintenance[0];
+      assert.equal(payment.ownerId, 'OWN-00012');
+      assert.equal(payment.evidenceName, '');
+      assert.equal(payment.evidenceFile, paymentRow[13]);
+      assert.equal(payment.financialYear, '2026-27');
+      const workbook = await readExcelFile(filePath);
+      assert.deepEqual(workbook.find((sheet) => sheet.sheet === SHEETS.maintenance.name).data[0], SHEETS.maintenance.headers);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+});
+
 test('preserves existing plain-text Owner passwords in the Excel database', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ssn-treasury-password-migration-'));
   const filePath = path.join(directory, 'treasury.xlsx');
@@ -932,6 +1054,68 @@ test('adds Expense Type to attachment-enabled Expense sheets without losing atta
     assert.equal(migratedExpense.attachmentName, 'invoice.pdf');
     assert.equal(migratedExpense.attachmentFile, attachmentFile);
     assert.equal(migratedExpense.expenseType, '');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('migrates Expense Details with reordered headers and empty extra columns', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ssn-expense-reordered-headers-'));
+  const filePath = path.join(directory, 'treasury.xlsx');
+  const headers = [
+    'Payment Number / UPI ID', 'Status', 'Other expense type', 'Expense ID', 'Title',
+    'Description', 'Comment', 'Amount', 'Approved By', 'Requested By', 'Attachment File',
+    'Attachment Name', 'Unused Column',
+  ];
+  const values = {
+    'Payment Number / UPI ID': 'owner@upi',
+    Status: 'Pending',
+    'Other expense type': 'Community event',
+    'Expense ID': 'EXP-00012',
+    Title: 'Event supplies',
+    Description: 'Shared supplies',
+    Comment: '',
+    Amount: 650,
+    'Approved By': '',
+    'Requested By': '+15551000012',
+    'Attachment File': '123e4567-e89b-12d3-a456-426614174012.pdf',
+    'Attachment Name': 'receipt.pdf',
+    'Unused Column': '',
+  };
+  try {
+    await writeExcelFile([
+      { sheet: SHEETS.owners.name, data: [SHEETS.owners.headers] },
+      { sheet: SHEETS.expenses.name, data: [headers, headers.map((header) => values[header])] },
+      { sheet: SHEETS.maintenance.name, data: [SHEETS.maintenance.headers] },
+    ]).toFile(filePath);
+    const repository = new ExcelTreasuryRepository(filePath);
+    await repository.initialize();
+
+    const migratedExpense = (await repository.read()).expenses[0];
+    assert.equal(migratedExpense.expenseId, 'EXP-00012');
+    assert.equal(migratedExpense.expenseTypeDetails, 'Community event');
+    assert.equal(migratedExpense.paymentNumber, 'owner@upi');
+    assert.equal(migratedExpense.attachmentFile, values['Attachment File']);
+    const workbook = await readExcelFile(filePath);
+    assert.deepEqual(workbook.find((sheet) => sheet.sheet === SHEETS.expenses.name).data[0], SHEETS.expenses.headers);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('rejects unknown populated Expense Details columns instead of discarding data', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ssn-expense-unknown-column-'));
+  const filePath = path.join(directory, 'treasury.xlsx');
+  const headers = [...SHEETS.expenses.headers.slice(0, 8), 'Custom Cost Center'];
+  const expenseRow = ['EXP-00013', 'Expense', 'Description', '', 900, '', '+15551000013', 'Pending', 'Community'];
+  try {
+    await writeExcelFile([
+      { sheet: SHEETS.owners.name, data: [SHEETS.owners.headers] },
+      { sheet: SHEETS.expenses.name, data: [headers, expenseRow] },
+      { sheet: SHEETS.maintenance.name, data: [SHEETS.maintenance.headers] },
+    ]).toFile(filePath);
+    const repository = new ExcelTreasuryRepository(filePath);
+    await assert.rejects(repository.initialize(), /unsupported columns with data: Custom Cost Center/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

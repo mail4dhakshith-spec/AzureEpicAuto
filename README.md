@@ -18,15 +18,18 @@ For a production build, run `npm.cmd run build`, then `npm.cmd run server`; the 
 
 The app can use an existing `.xlsx` in Google Drive as its canonical workbook. Create a Google Cloud service account, enable the Google Drive API, and download its JSON key outside the repository. Share the workbook with the service account email as an Editor. Set `GOOGLE_DRIVE_FILE_ID` to the workbook ID from its Drive URL and `GOOGLE_SERVICE_ACCOUNT_KEY_FILE` to the local JSON key path. The service account key must remain private and must not be committed.
 
-When Drive settings are present, the API downloads the workbook before reads and writes changes back to that same Drive file. `EXCEL_DB_PATH` is a local working copy. Payment evidence is compressed and stored as Base64 in the workbook; expense attachments remain local files. Leave the Google Drive settings blank to use local workbook and attachment storage.
+When Drive settings are present, the API downloads the workbook before reads and writes changes back to that same Drive file. `EXCEL_DB_PATH` is a local working copy. Maintenance payment evidence is Base64-encoded into chunks in the `Payment Evidence` worksheet, so evidence uploads do not create separate Drive files or require service-account storage quota. Expense attachments remain local files. Leave the Google Drive settings blank to use local workbook and attachment storage.
 
 ## Workbook
 
-The initializer creates exactly these worksheets with the requested column order:
+The workbook contains these worksheets with the requested column order:
 
 - `Owner Details`: Owner ID, User Name, Password (plaintext), Name, Mobile Number, Email, Phase, Plot Number, Address, Secondary Mobile Number, Secondary Email, Created Date, Created By, Role.
 - `Expense Details`: Expense ID, Title, Description, Comment, Amount, Approved By, Requested By, Status, Attachment Name, Attachment File, Expense Type.
 - `Maintenance Payment Details`: Owner ID, Owner Name, Title, Quarter, Plot Number, Phase Number, Payment Amount, Status, Created Date, Created By.
+- `Income Details`: Income ID, Income Title, Description, Income Amount, Income Date, Financial Year, Income Status, Requested By, Approved By, Approved Date, Created Date, Comments, Evidence Name, Evidence File, Evidence 2 Name, Evidence 2 File.
+- `Financial Year Configuration`: Financial Year, Start Date, End Date, Quarterly Amount, Status, Created Date, Created By.
+- `Payment Evidence`: app-managed Base64 chunks for maintenance evidence files. Do not edit or remove these rows manually.
 
 Status options are enforced by the API. Expense rejection is represented in the existing schema by keeping `Status` as `Pending` and recording `Rejected by: ...` in `Approved By`; the app displays the derived status as Rejected. Expense records have no date column, so the dashboard shows all expense rows rather than claiming a date-based expense total.
 
@@ -36,7 +39,7 @@ Run `npm.cmd run seed:test-data` to add one fictional `TEST DATA ONLY` record to
 
 ## Authentication and roles
 
-Members and Admins sign in with the username and password stored in Owner Details. Admin credentials come directly from Owner Details rows whose Role is `Admin`; no `.env` credentials are used. The API compares passwords directly with the workbook Password column, signs eight-hour sessions with `AUTH_SECRET`, and verifies those sessions for every protected API request. Owners can submit or edit payment date, method, reference, and image evidence for pending maintenance records; submission changes the status to `Pending Approval` for Admin review. Evidence is limited to JPEG, PNG, or WebP images up to 4 MB and is served only to the linked Owner and Admin. Password recovery is not self-service.
+Members and Admins sign in with the username and password stored in Owner Details. Admin credentials come directly from Owner Details rows whose Role is `Admin`; no `.env` credentials are used. The API compares passwords directly with the workbook Password column, signs eight-hour sessions with `AUTH_SECRET`, and verifies those sessions for every protected API request. Owners can submit or edit payment date, method, reference, and image or PDF evidence for pending maintenance records; submission changes the status to `Pending Approval` for Admin review. Evidence is limited to JPEG, PNG, or WebP images up to 4 MB or PDF files up to 10 MB and is served only to the linked Owner and Admin. Password recovery is not self-service.
 
 Expense requests and their history are visible only to Admins; Owners may submit requests with an optional PDF or image attachment (up to 10 MB), but their API responses and dashboard do not include expense records. Attachment files are stored outside Excel and are viewable only by Admins. Admins can manage Owners, review expenses, generate maintenance records, update statuses, and delete records from the record lists and Overview activity. Deleting an Owner or Expense also deletes linked attachment files after confirmation. The Owner directory is read-only for Owner accounts and shows only names, phases, and plot numbers; Admins retain the full directory. The API takes the Owner ID from the verified signed session, not from the request body.
 

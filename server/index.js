@@ -8,7 +8,13 @@ import { ExcelTreasuryRepository } from './excelRepository.js';
 import { createGoogleDrive } from './googleDrive.js';
 import { GoogleDriveExcelRepository } from './googleDriveExcelRepository.js';
 import { createSessionToken, verifyPassword, verifySessionToken } from './auth.js';
-import { isEvidenceReference, readPaymentEvidence, removePaymentEvidence, storePaymentEvidence } from './paymentEvidence.js';
+import {
+  isEvidenceReference,
+  isExcelEvidenceReference,
+  preparePaymentEvidence,
+  readPaymentEvidence,
+  removePaymentEvidence,
+} from './paymentEvidence.js';
 import { isExpenseAttachmentFilename, readExpenseAttachment, removeExpenseAttachment, storeExpenseAttachment } from './expenseAttachments.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -110,23 +116,8 @@ async function storeExpenseAttachments(uploads, directory) {
   }
 }
 
-async function storeMaintenanceEvidenceFiles(uploads, directory, drive, parentId) {
-  const stored = [];
-  try {
-    for (const upload of uploads) {
-      stored.push(await storePaymentEvidence(upload, directory, drive, parentId));
-    }
-    return stored;
-  } catch (error) {
-    for (const evidence of stored) {
-      try {
-        await removePaymentEvidence(evidence.evidenceFile, directory, drive);
-      } catch (cleanupError) {
-        console.error('Could not remove unreferenced maintenance evidence:', cleanupError);
-      }
-    }
-    throw error;
-  }
+function prepareMaintenanceEvidenceFiles(uploads) {
+  return uploads.map(preparePaymentEvidence);
 }
 
 async function removeReplacedFiles(previousFiles, currentFiles, removeFile, label) {
@@ -254,7 +245,7 @@ async function servePaymentEvidence(request, response) {
   try {
     const user = await verifyUser(request);
     if (!await repository.canAccessMaintenanceEvidence(filename, user)) return sendJson(response, 404, { error: 'Evidence file not found.' });
-    const evidence = await readPaymentEvidence(filename, evidenceDirectory, drive);
+    const evidence = await readPaymentEvidence(filename, repository, evidenceDirectory, drive);
     response.writeHead(200, {
       'Content-Type': evidence.mediaType,
       'Content-Length': evidence.buffer.length,
@@ -424,7 +415,8 @@ async function api(request, response) {
       case 'deleteOwner':
         requireAdmin(user);
         result = await repository.deleteOwner(body.id);
-        await Promise.all(result.deletedEvidenceFiles.map((filename) => removePaymentEvidence(filename, evidenceDirectory, drive)));
+        await Promise.all(result.deletedEvidenceFiles.filter((filename) => !isExcelEvidenceReference(filename))
+          .map((filename) => removePaymentEvidence(filename, repository, evidenceDirectory, drive)));
         await Promise.all(result.deletedExpenseFiles.map((filename) => removeExpenseAttachment(filename, expenseAttachmentDirectory)));
         delete result.deletedEvidenceFiles;
         delete result.deletedExpenseFiles;
@@ -517,77 +509,43 @@ async function api(request, response) {
           throw Object.assign(new Error('Only pending or rejected maintenance records can be submitted.'), { status: 409 });
         }
         const evidenceUploads = getUploads(body, 'evidenceFiles', 'evidence');
-        const evidenceParentId = drive && evidenceUploads.length
-          ? (await drive.files.get({
-            fileId: driveFileId,
-            fields: 'parents',
-            supportsAllDrives: true,
-          })).data?.parents?.[0] || ''
-          : '';
-        const storedEvidence = await storeMaintenanceEvidenceFiles(evidenceUploads, evidenceDirectory, drive, evidenceParentId);
-        try {
-          const update = await repository.updateOwnerMaintenanceDetails({
-            ...body,
-            evidenceFile: storedEvidence[0]?.evidenceFile || '',
-            evidenceName: storedEvidence[0]?.evidenceName || '',
-            evidenceFile2: storedEvidence[1]?.evidenceFile || '',
-            evidenceName2: storedEvidence[1]?.evidenceName || '',
-          }, user);
-          await removeReplacedFiles(
-            update.previousEvidenceFiles,
-            [update.payment.evidenceFile, update.payment.evidenceFile2],
-            (filename) => removePaymentEvidence(filename, evidenceDirectory, drive),
-            'maintenance evidence',
-          );
-          result = { payment: update.payment };
-        } catch (error) {
-          for (const evidence of storedEvidence) {
-            try {
-              await removePaymentEvidence(evidence.evidenceFile, evidenceDirectory, drive);
-            } catch (cleanupError) {
-              console.error('Could not remove unreferenced maintenance evidence:', cleanupError);
-            }
-          }
-          throw error;
-        }
+        const preparedEvidence = prepareMaintenanceEvidenceFiles(evidenceUploads);
+        const update = await repository.updateOwnerMaintenanceDetails({
+          ...body,
+          evidenceFile: preparedEvidence[0]?.evidenceFile || '',
+          evidenceName: preparedEvidence[0]?.evidenceName || '',
+          evidenceFile2: preparedEvidence[1]?.evidenceFile || '',
+          evidenceName2: preparedEvidence[1]?.evidenceName || '',
+          preparedEvidence,
+        }, user);
+        await removeReplacedFiles(
+          update.previousEvidenceFiles.filter((filename) => !isExcelEvidenceReference(filename)),
+          [update.payment.evidenceFile, update.payment.evidenceFile2],
+          (filename) => removePaymentEvidence(filename, repository, evidenceDirectory, drive),
+          'maintenance evidence',
+        );
+        result = { payment: update.payment };
         break;
       }
       case 'updateAdminMaintenanceDetails': {
         requireAdmin(user);
         const evidenceUploads = getUploads(body, 'evidenceFiles', 'evidence');
-        const evidenceParentId = drive && evidenceUploads.length
-          ? (await drive.files.get({
-            fileId: driveFileId,
-            fields: 'parents',
-            supportsAllDrives: true,
-          })).data?.parents?.[0] || ''
-          : '';
-        const storedEvidence = await storeMaintenanceEvidenceFiles(evidenceUploads, evidenceDirectory, drive, evidenceParentId);
-        try {
-          const update = await repository.updateAdminMaintenanceDetails({
-            ...body,
-            evidenceFile: storedEvidence[0]?.evidenceFile || '',
-            evidenceName: storedEvidence[0]?.evidenceName || '',
-            evidenceFile2: storedEvidence[1]?.evidenceFile || '',
-            evidenceName2: storedEvidence[1]?.evidenceName || '',
-          }, user);
-          await removeReplacedFiles(
-            update.previousEvidenceFiles,
-            [update.payment.evidenceFile, update.payment.evidenceFile2],
-            (filename) => removePaymentEvidence(filename, evidenceDirectory, drive),
-            'maintenance evidence',
-          );
-          result = { payment: update.payment };
-        } catch (error) {
-          for (const evidence of storedEvidence) {
-            try {
-              await removePaymentEvidence(evidence.evidenceFile, evidenceDirectory, drive);
-            } catch (cleanupError) {
-              console.error('Could not remove unreferenced maintenance evidence:', cleanupError);
-            }
-          }
-          throw error;
-        }
+        const preparedEvidence = prepareMaintenanceEvidenceFiles(evidenceUploads);
+        const update = await repository.updateAdminMaintenanceDetails({
+          ...body,
+          evidenceFile: preparedEvidence[0]?.evidenceFile || '',
+          evidenceName: preparedEvidence[0]?.evidenceName || '',
+          evidenceFile2: preparedEvidence[1]?.evidenceFile || '',
+          evidenceName2: preparedEvidence[1]?.evidenceName || '',
+          preparedEvidence,
+        }, user);
+        await removeReplacedFiles(
+          update.previousEvidenceFiles.filter((filename) => !isExcelEvidenceReference(filename)),
+          [update.payment.evidenceFile, update.payment.evidenceFile2],
+          (filename) => removePaymentEvidence(filename, repository, evidenceDirectory, drive),
+          'maintenance evidence',
+        );
+        result = { payment: update.payment };
         break;
       }
       case 'updateMaintenanceStatus':
@@ -597,7 +555,8 @@ async function api(request, response) {
       case 'deleteMaintenance':
         requireAdmin(user);
         result = { deletedMaintenance: await repository.deleteMaintenance(body, user) };
-        await Promise.all(result.deletedMaintenance.evidenceFiles.map((filename) => removePaymentEvidence(filename, evidenceDirectory, drive)));
+        await Promise.all(result.deletedMaintenance.evidenceFiles.filter((filename) => !isExcelEvidenceReference(filename))
+          .map((filename) => removePaymentEvidence(filename, repository, evidenceDirectory, drive)));
         delete result.deletedMaintenance.evidenceFiles;
         break;
       default: {
