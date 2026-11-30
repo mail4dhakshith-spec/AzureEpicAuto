@@ -562,7 +562,11 @@ export class ExcelTreasuryRepository {
         throw new Error('Choose Movedin, UnderConstruction, or Movedout as the plot type.');
       }
       if (input.password) updated.password = storeOwnerPassword(input.password);
-      this.validateOwner(updated, data.owners.filter((owner) => owner.ownerId !== current.ownerId));
+      this.validateOwner(
+        updated,
+        data.owners.filter((owner) => owner.ownerId !== current.ownerId),
+        { skipUsernameDuplicate: normalizedText(updated.username) === normalizedText(current.username) },
+      );
       data.owners[index] = updated;
       return publicOwner(updated);
     });
@@ -678,7 +682,7 @@ export class ExcelTreasuryRepository {
     });
   }
 
-  validateOwner(owner, others) {
+  validateOwner(owner, others, { skipUsernameDuplicate = false } = {}) {
     if (!owner.username || !owner.name || !owner.mobileNumber || !owner.phase || !owner.plotNumber) throw new Error('Username, name, mobile, phase, and plot number are required.');
     if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(owner.username)) throw new Error('Username must be 3–32 letters, numbers, dots, underscores, or hyphens.');
     if (!PHASES.includes(owner.phase)) throw new Error('Choose Phase 1, Phase 2, or Phase 3.');
@@ -687,7 +691,7 @@ export class ExcelTreasuryRepository {
     if (owner.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(owner.email)) throw new Error('Enter a valid email address.');
     if (owner.secondaryEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(owner.secondaryEmail)) throw new Error('Enter a valid secondary email address.');
     const mobile = normalizedPhone(owner.mobileNumber);
-    if (others.some((item) => normalizedText(item.username) === owner.username)) throw new Error('That username is already assigned to an Owner.');
+    if (!skipUsernameDuplicate && others.some((item) => normalizedText(item.username) === owner.username)) throw new Error('That username is already assigned to an Owner.');
     if (others.some((item) => normalizedPhone(item.mobileNumber) === mobile)) throw new Error('That mobile number is already assigned to an Owner.');
     const plot = `${normalizedText(owner.phase)}:${normalizedText(owner.plotNumber)}`;
     if (others.some((item) => `${normalizedText(item.phase)}:${normalizedText(item.plotNumber)}` === plot)) throw new Error('That plot already has an Owner record.');

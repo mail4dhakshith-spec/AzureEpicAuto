@@ -64,6 +64,25 @@ test('validates duplicate owners and serializes concurrent inserts', async () =>
   });
 });
 
+test('allows owner detail updates when an unchanged username is already duplicated in existing data', async () => {
+  await withRepository(async (repository) => {
+    const owner = await repository.createOwner(ownerInput('Sam Lee', '+15551000001', 'Phase 1', 'A-01'), admin);
+    const duplicate = await repository.createOwner(ownerInput('Sam Other', '+15551000002', 'Phase 2', 'B-02'), admin);
+    const anotherOwner = await repository.createOwner(ownerInput('Rae North', '+15551000003', 'Phase 3', 'C-03'), admin);
+    await repository.transaction((data) => {
+      data.owners.find((item) => item.ownerId === duplicate.id).username = owner.username;
+    });
+
+    const updated = await repository.updateOwner(owner.id, { ...owner, name: 'Updated Sam Lee' });
+    assert.equal(updated.name, 'Updated Sam Lee');
+    assert.equal(updated.username, owner.username);
+    await assert.rejects(
+      repository.updateOwner(owner.id, { ...updated, username: anotherOwner.username }),
+      /username is already assigned/,
+    );
+  });
+});
+
 test('loads and updates only the authenticated owner profile without changing linked records', async () => {
   await withRepository(async (repository) => {
     const owner = await repository.createOwner(ownerInput('Nia Roe', '+15551000041', 'Phase 2', 'B-41'), admin);

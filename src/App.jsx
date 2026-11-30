@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDownLeft, ArrowUpRight, BadgeCheck, Bell, CalendarDays, Check,
+  AlertTriangle, ArrowDownLeft, ArrowUpRight, BadgeCheck, Bell, CalendarDays, Check,
   CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
-  Clock3, Download, FileSpreadsheet, FileText, Filter, KeyRound, LayoutDashboard,
+  Clock3, Download, FileSpreadsheet, FileText, Filter, Home, KeyRound, LayoutDashboard,
   LogOut, Menu, MessageCircle, MoreHorizontal, Pencil, Plus, Save, Search, Settings2, ShieldCheck,
   Paperclip, Trash2, UserRound, UsersRound, WalletCards, X,
 } from 'lucide-react';
@@ -1757,7 +1757,7 @@ function OwnersPage({ owners, query, setQuery, canManage, onNew, onImport, onVie
     <div className="panel listing-panel"><div className="table-wrap"><table className="data-table owner-table">
       <thead><tr><th>OWNER</th>{canManage && <th>USER NAME</th>}<th>ROLE</th><th>PHASE</th><th>PLOT</th>{canManage && <><th>PLOT TYPE</th><th>PRIMARY CONTACT</th><th>SECONDARY CONTACT</th><th>ADDRESS</th></>}<th /></tr></thead>
       <tbody>{visible.map((owner) => <tr key={owner.id} onClick={() => onView(owner)}>
-        <td><span className="owner-cell"><span className="owner-avatar">{owner.name.split(' ').map((part) => part[0]).slice(0, 2).join('')}</span><span className="activity-name"><strong>{owner.name}</strong><small>{owner.id}</small></span></span></td>
+        <td><span className="owner-cell">{!String(owner.phone || owner.mobileNumber || '').trim() && <AlertTriangle className="missing-mobile-icon" size={15} aria-label="Mobile number missing" title="Mobile number missing" />}<span className="owner-avatar">{owner.name.split(' ').map((part) => part[0]).slice(0, 2).join('')}</span>{owner.plotType === 'Movedin' && <Home className="moved-in-icon" size={15} aria-label="Moved in" title="Moved in" />}<span className="activity-name"><strong>{owner.name}</strong><small>{owner.id}</small></span></span></td>
         {canManage && <td className="mono-cell">{owner.username}</td>}<td>{owner.role === 'Admin' ? 'Admin' : 'Member'}</td><td>{owner.phase || '—'}</td><td>{owner.plotNumber || '—'}</td>{canManage && <><td>{owner.plotType || '—'}</td><td><span className="contact-cell">{owner.phone || '—'}<small>{owner.email || '—'}</small></span></td><td><span className="contact-cell">{owner.secondaryPhone || '—'}<small>{owner.secondaryEmail || '—'}</small></span></td><td>{owner.address || '—'}</td></>}
         <td>{canManage ? <div className="row-actions"><button className="icon-button row-menu" aria-label={`View ${owner.name}`} title="View owner" onClick={(event) => { event.stopPropagation(); onView(owner); }}><ChevronRight size={18} /></button><button className="icon-button row-delete" type="button" title="Delete owner" aria-label={`Delete ${owner.name}`} onClick={(event) => { event.stopPropagation(); onDelete(owner); }}><Trash2 size={15} /></button></div> : null}</td>
       </tr>)}</tbody>

@@ -288,6 +288,8 @@ h1, h2, h3, p { margin: 0; }
 .profile-load-error[role='alert'] { color: #a34336; }
 .profile-password input:disabled { background: #f7f9f6; color: #78847c; }
 .owner-cell { display: flex; align-items: center; gap: 9px; }
+.missing-mobile-icon { flex: 0 0 auto; color: #c97719; }
+.moved-in-icon { flex: 0 0 auto; color: #19775f; }
 .owner-avatar { display: grid; flex: 0 0 auto; place-items: center; width: 29px; height: 29px; border-radius: 50%; background: #e8eee8; color: #53765f; font: 600 9px 'Manrope', sans-serif; }
 .contact-cell { display: inline-flex; flex-direction: column; gap: 4px; }
 .contact-cell small { color: #98a19b; font-size: 9px; }
