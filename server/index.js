@@ -73,9 +73,72 @@ async function readJson(request) {
   let text = '';
   for await (const chunk of request) {
     text += chunk;
-    if (text.length > 14 * 1024 * 1024) throw new Error('Request body is too large.');
+    if (text.length > 28 * 1024 * 1024) throw new Error('Request body is too large.');
   }
   return text ? JSON.parse(text) : {};
+}
+
+function getUploads(body, collectionKey, legacyKey) {
+  const uploads = body[collectionKey] === undefined
+    ? (body[legacyKey] ? [body[legacyKey]] : [])
+    : body[collectionKey];
+  if (!Array.isArray(uploads) || uploads.length > 2) {
+    throw Object.assign(new Error('Choose no more than 2 files.'), { status: 400 });
+  }
+  return uploads;
+}
+
+async function storeExpenseAttachments(uploads, directory) {
+  const stored = [];
+  try {
+    for (const upload of uploads) {
+      stored.push({
+        filename: await storeExpenseAttachment(upload, directory),
+        name: String(upload.originalName || '').slice(0, 160),
+      });
+    }
+    return stored;
+  } catch (error) {
+    for (const attachment of stored) {
+      try {
+        await removeExpenseAttachment(attachment.filename, directory);
+      } catch (cleanupError) {
+        console.error('Could not remove unreferenced expense attachment:', cleanupError);
+      }
+    }
+    throw error;
+  }
+}
+
+async function storeMaintenanceEvidenceFiles(uploads, directory, drive, parentId) {
+  const stored = [];
+  try {
+    for (const upload of uploads) {
+      stored.push(await storePaymentEvidence(upload, directory, drive, parentId));
+    }
+    return stored;
+  } catch (error) {
+    for (const evidence of stored) {
+      try {
+        await removePaymentEvidence(evidence.evidenceFile, directory, drive);
+      } catch (cleanupError) {
+        console.error('Could not remove unreferenced maintenance evidence:', cleanupError);
+      }
+    }
+    throw error;
+  }
+}
+
+async function removeReplacedFiles(previousFiles, currentFiles, removeFile, label) {
+  const current = new Set(currentFiles.filter(Boolean));
+  for (const filename of new Set(previousFiles.filter(Boolean))) {
+    if (current.has(filename)) continue;
+    try {
+      await removeFile(filename);
+    } catch (cleanupError) {
+      console.error(`Could not remove replaced ${label}:`, cleanupError);
+    }
+  }
 }
 
 async function verifyUser(request) {
@@ -270,22 +333,61 @@ async function api(request, response) {
         break;
       case 'createIncome':
       {
-        const evidenceFile = body.attachment ? await storeExpenseAttachment(body.attachment, incomeAttachmentDirectory) : '';
+        const uploads = getUploads(body, 'attachments', 'attachment');
+        const stored = await storeExpenseAttachments(uploads, incomeAttachmentDirectory);
         try {
-          result = { income: await repository.createIncome({ ...(body.income || {}), evidenceName: body.attachment?.originalName || '', evidenceFile }, user) };
+          result = { income: await repository.createIncome({
+            ...(body.income || {}),
+            evidenceName: stored[0]?.name || '',
+            evidenceFile: stored[0]?.filename || '',
+            evidenceName2: stored[1]?.name || '',
+            evidenceFile2: stored[1]?.filename || '',
+          }, user) };
         } catch (error) {
-          if (evidenceFile) await removeExpenseAttachment(evidenceFile, incomeAttachmentDirectory);
+          for (const attachment of stored) {
+            try {
+              await removeExpenseAttachment(attachment.filename, incomeAttachmentDirectory);
+            } catch (cleanupError) {
+              console.error('Could not remove unreferenced income attachment:', cleanupError);
+            }
+          }
           throw error;
         }
         break;
       }
       case 'updateIncome':
       {
-        const evidenceFile = body.attachment ? await storeExpenseAttachment(body.attachment, incomeAttachmentDirectory) : body.income?.evidenceFile || '';
+        const uploads = getUploads(body, 'attachments', 'attachment');
+        const previousIncome = (await repository.getIncome(user)).find((item) => item.id === String(body.id));
+        const stored = await storeExpenseAttachments(uploads, incomeAttachmentDirectory);
+        const { evidenceName, evidenceFile, evidenceName2, evidenceFile2, ...incomeInput } = body.income || {};
         try {
-          result = { income: await repository.updateIncome(body.id, { ...(body.income || {}), evidenceName: body.attachment?.originalName || body.income?.evidenceName || '', evidenceFile }, user) };
+          const income = await repository.updateIncome(body.id, {
+            ...incomeInput,
+            ...(uploads.length ? {
+              evidenceName: stored[0]?.name || '',
+              evidenceFile: stored[0]?.filename || '',
+              evidenceName2: stored[1]?.name || '',
+              evidenceFile2: stored[1]?.filename || '',
+            } : {}),
+          }, user);
+          result = { income };
+          if (uploads.length) {
+            await removeReplacedFiles(
+              [previousIncome?.evidenceFile, previousIncome?.evidenceFile2],
+              [income.evidenceFile, income.evidenceFile2],
+              (filename) => removeExpenseAttachment(filename, incomeAttachmentDirectory),
+              'income attachment',
+            );
+          }
         } catch (error) {
-          if (body.attachment && evidenceFile) await removeExpenseAttachment(evidenceFile, incomeAttachmentDirectory);
+          for (const attachment of stored) {
+            try {
+              await removeExpenseAttachment(attachment.filename, incomeAttachmentDirectory);
+            } catch (cleanupError) {
+              console.error('Could not remove unreferenced income attachment:', cleanupError);
+            }
+          }
           throw error;
         }
         break;
@@ -329,15 +431,58 @@ async function api(request, response) {
         break;
       case 'createExpense':
       {
-        const attachmentFile = body.attachment ? await storeExpenseAttachment(body.attachment, expenseAttachmentDirectory) : '';
+        const uploads = getUploads(body, 'attachments', 'attachment');
+        const stored = await storeExpenseAttachments(uploads, expenseAttachmentDirectory);
         try {
           result = { expense: await repository.createExpense({
             ...(body.expense || {}),
-            attachmentName: body.attachment?.originalName || '',
-            attachmentFile,
+            attachmentName: stored[0]?.name || '',
+            attachmentFile: stored[0]?.filename || '',
+            attachmentName2: stored[1]?.name || '',
+            attachmentFile2: stored[1]?.filename || '',
           }, user) };
         } catch (error) {
-          if (attachmentFile) await removeExpenseAttachment(attachmentFile, expenseAttachmentDirectory);
+          for (const attachment of stored) {
+            try {
+              await removeExpenseAttachment(attachment.filename, expenseAttachmentDirectory);
+            } catch (cleanupError) {
+              console.error('Could not remove unreferenced expense attachment:', cleanupError);
+            }
+          }
+          throw error;
+        }
+        break;
+      }
+      case 'updateExpense': {
+        requireAdmin(user);
+        const uploads = getUploads(body, 'attachments', 'attachment');
+        const stored = await storeExpenseAttachments(uploads, expenseAttachmentDirectory);
+        const { attachmentName, attachmentFile, attachmentName2, attachmentFile2, evidenceName, evidenceFile, ...expenseInput } = body.expense || {};
+        try {
+          const update = await repository.updateExpense(body.id, {
+            ...expenseInput,
+            ...(uploads.length ? {
+              attachmentName: stored[0]?.name || '',
+              attachmentFile: stored[0]?.filename || '',
+              attachmentName2: stored[1]?.name || '',
+              attachmentFile2: stored[1]?.filename || '',
+            } : {}),
+          }, user);
+          await removeReplacedFiles(
+            update.previousAttachmentFiles,
+            [update.expense.attachmentFile, update.expense.attachmentFile2],
+            (filename) => removeExpenseAttachment(filename, expenseAttachmentDirectory),
+            'expense attachment',
+          );
+          result = { expense: update.expense };
+        } catch (error) {
+          for (const attachment of stored) {
+            try {
+              await removeExpenseAttachment(attachment.filename, expenseAttachmentDirectory);
+            } catch (cleanupError) {
+              console.error('Could not remove unreferenced expense attachment:', cleanupError);
+            }
+          }
           throw error;
         }
         break;
@@ -349,8 +494,8 @@ async function api(request, response) {
       case 'deleteExpense':
         requireAdmin(user);
         result = { deletedExpense: await repository.deleteExpense(body.id) };
-        await removeExpenseAttachment(result.deletedExpense.attachmentFile, expenseAttachmentDirectory);
-        delete result.deletedExpense.attachmentFile;
+        await Promise.all(result.deletedExpense.attachmentFiles.map((filename) => removeExpenseAttachment(filename, expenseAttachmentDirectory)));
+        delete result.deletedExpense.attachmentFiles;
         break;
       case 'saveFinancialYear':
         requireAdmin(user);
@@ -371,34 +516,34 @@ async function api(request, response) {
         if (!['Pending', 'Rejected'].includes(currentPayment.status)) {
           throw Object.assign(new Error('Only pending or rejected maintenance records can be submitted.'), { status: 409 });
         }
-        const evidenceParentId = drive && body.evidence
+        const evidenceUploads = getUploads(body, 'evidenceFiles', 'evidence');
+        const evidenceParentId = drive && evidenceUploads.length
           ? (await drive.files.get({
             fileId: driveFileId,
             fields: 'parents',
             supportsAllDrives: true,
           })).data?.parents?.[0] || ''
           : '';
-        const storedEvidence = body.evidence
-          ? await storePaymentEvidence(body.evidence, evidenceDirectory, drive, evidenceParentId)
-          : null;
+        const storedEvidence = await storeMaintenanceEvidenceFiles(evidenceUploads, evidenceDirectory, drive, evidenceParentId);
         try {
           const update = await repository.updateOwnerMaintenanceDetails({
             ...body,
-            evidenceFile: storedEvidence?.evidenceFile || '',
-            evidenceName: storedEvidence?.evidenceName || '',
+            evidenceFile: storedEvidence[0]?.evidenceFile || '',
+            evidenceName: storedEvidence[0]?.evidenceName || '',
+            evidenceFile2: storedEvidence[1]?.evidenceFile || '',
+            evidenceName2: storedEvidence[1]?.evidenceName || '',
           }, user);
-          if (update.previousEvidenceFile && update.previousEvidenceFile !== update.payment.evidenceFile) {
-            try {
-              await removePaymentEvidence(update.previousEvidenceFile, evidenceDirectory, drive);
-            } catch (cleanupError) {
-              console.error('Could not remove replaced maintenance evidence:', cleanupError);
-            }
-          }
+          await removeReplacedFiles(
+            update.previousEvidenceFiles,
+            [update.payment.evidenceFile, update.payment.evidenceFile2],
+            (filename) => removePaymentEvidence(filename, evidenceDirectory, drive),
+            'maintenance evidence',
+          );
           result = { payment: update.payment };
         } catch (error) {
-          if (storedEvidence?.evidenceFile) {
+          for (const evidence of storedEvidence) {
             try {
-              await removePaymentEvidence(storedEvidence.evidenceFile, evidenceDirectory, drive);
+              await removePaymentEvidence(evidence.evidenceFile, evidenceDirectory, drive);
             } catch (cleanupError) {
               console.error('Could not remove unreferenced maintenance evidence:', cleanupError);
             }
@@ -409,34 +554,34 @@ async function api(request, response) {
       }
       case 'updateAdminMaintenanceDetails': {
         requireAdmin(user);
-        const evidenceParentId = drive && body.evidence
+        const evidenceUploads = getUploads(body, 'evidenceFiles', 'evidence');
+        const evidenceParentId = drive && evidenceUploads.length
           ? (await drive.files.get({
             fileId: driveFileId,
             fields: 'parents',
             supportsAllDrives: true,
           })).data?.parents?.[0] || ''
           : '';
-        const storedEvidence = body.evidence
-          ? await storePaymentEvidence(body.evidence, evidenceDirectory, drive, evidenceParentId)
-          : null;
+        const storedEvidence = await storeMaintenanceEvidenceFiles(evidenceUploads, evidenceDirectory, drive, evidenceParentId);
         try {
           const update = await repository.updateAdminMaintenanceDetails({
             ...body,
-            evidenceFile: storedEvidence?.evidenceFile || '',
-            evidenceName: storedEvidence?.evidenceName || '',
+            evidenceFile: storedEvidence[0]?.evidenceFile || '',
+            evidenceName: storedEvidence[0]?.evidenceName || '',
+            evidenceFile2: storedEvidence[1]?.evidenceFile || '',
+            evidenceName2: storedEvidence[1]?.evidenceName || '',
           }, user);
-          if (update.previousEvidenceFile && update.previousEvidenceFile !== update.payment.evidenceFile) {
-            try {
-              await removePaymentEvidence(update.previousEvidenceFile, evidenceDirectory, drive);
-            } catch (cleanupError) {
-              console.error('Could not remove replaced maintenance evidence:', cleanupError);
-            }
-          }
+          await removeReplacedFiles(
+            update.previousEvidenceFiles,
+            [update.payment.evidenceFile, update.payment.evidenceFile2],
+            (filename) => removePaymentEvidence(filename, evidenceDirectory, drive),
+            'maintenance evidence',
+          );
           result = { payment: update.payment };
         } catch (error) {
-          if (storedEvidence?.evidenceFile) {
+          for (const evidence of storedEvidence) {
             try {
-              await removePaymentEvidence(storedEvidence.evidenceFile, evidenceDirectory, drive);
+              await removePaymentEvidence(evidence.evidenceFile, evidenceDirectory, drive);
             } catch (cleanupError) {
               console.error('Could not remove unreferenced maintenance evidence:', cleanupError);
             }
@@ -452,8 +597,8 @@ async function api(request, response) {
       case 'deleteMaintenance':
         requireAdmin(user);
         result = { deletedMaintenance: await repository.deleteMaintenance(body, user) };
-        await removePaymentEvidence(result.deletedMaintenance.evidenceFile, evidenceDirectory, drive);
-        delete result.deletedMaintenance.evidenceFile;
+        await Promise.all(result.deletedMaintenance.evidenceFiles.map((filename) => removePaymentEvidence(filename, evidenceDirectory, drive)));
+        delete result.deletedMaintenance.evidenceFiles;
         break;
       default: {
         const error = new Error('Unsupported treasury action.');

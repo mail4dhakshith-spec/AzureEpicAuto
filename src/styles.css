@@ -392,6 +392,7 @@ h1, h2, h3, p { margin: 0; }
 .button-reject { color: #a64e43; }
 .button-reject:hover { border-color: #e5c7c1; background: #fbf3f1; }
 .evidence-preview { display: inline-flex; align-items: center; gap: 6px; max-width: 180px; }
+.attachment-list { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .evidence-preview .attachment-link { display: block; overflow: hidden; max-width: 145px; color: #377c60; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .evidence-download { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 23px; height: 23px; border: 1px solid #e1e8e1; border-radius: 4px; color: #64736a; }
 .evidence-download:hover { background: #f5f8f4; color: #277454; }

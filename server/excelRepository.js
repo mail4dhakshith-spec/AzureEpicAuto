@@ -9,7 +9,7 @@ import writeExcelFile from 'write-excel-file/node';
 export const QUARTERLY_MAINTENANCE_AMOUNT = 1500;
 export const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'];
 export const STATUSES = ['Pending', 'Pending Approval', 'Approved', 'Rejected', 'Paid'];
-export const EXPENSE_TYPES = ['Phase 1 Park', 'Phase 2 Park', 'Road', 'Phase 3 Park', 'Mandabam', 'EB Work', 'Security Payment'];
+export const EXPENSE_TYPES = ['Phase 1 Park', 'Phase 2 Park', 'Road', 'Phase 3 Park', 'Mandabam', 'EB Work', 'Security Payment', 'Other'];
 
 export const SHEETS = {
   owners: {
@@ -19,18 +19,18 @@ export const SHEETS = {
   },
   expenses: {
     name: 'Expense Details',
-    headers: ['Expense ID', 'Title', 'Description', 'Comment', 'Amount', 'Approved By', 'Requested By', 'Status', 'Attachment Name', 'Attachment File', 'Expense Type', 'Evidence Name', 'Evidence File', 'Financial Year'],
-    fields: ['expenseId', 'title', 'description', 'comment', 'amount', 'approvedBy', 'requestedBy', 'status', 'attachmentName', 'attachmentFile', 'expenseType', 'evidenceName', 'evidenceFile', 'financialYear'],
+    headers: ['Expense ID', 'Title', 'Description', 'Comment', 'Amount', 'Approved By', 'Requested By', 'Status', 'Attachment Name', 'Attachment File', 'Expense Type', 'Evidence Name', 'Evidence File', 'Financial Year', 'Attachment 2 Name', 'Attachment 2 File', 'Expense Type Details', 'Payment Number / UPI ID'],
+    fields: ['expenseId', 'title', 'description', 'comment', 'amount', 'approvedBy', 'requestedBy', 'status', 'attachmentName', 'attachmentFile', 'expenseType', 'evidenceName', 'evidenceFile', 'financialYear', 'attachmentName2', 'attachmentFile2', 'expenseTypeDetails', 'paymentNumber'],
   },
   maintenance: {
     name: 'Maintenance Payment Details',
-    headers: ['Owner ID', 'Owner Name', 'Title', 'Quarter', 'Plot Number', 'Phase Number', 'Payment Amount', 'Status', 'Created Date', 'Created By', 'Payment Date', 'Payment Method', 'Reference', 'Evidence Name', 'Evidence File', 'Financial Year', 'Paid Amount', 'Remarks'],
-    fields: ['ownerId', 'ownerName', 'title', 'quarter', 'plotNumber', 'phaseNumber', 'paymentAmount', 'status', 'createdDate', 'createdBy', 'paymentDate', 'paymentMethod', 'reference', 'evidenceName', 'evidenceFile', 'financialYear', 'paidAmount', 'remarks'],
+    headers: ['Owner ID', 'Owner Name', 'Title', 'Quarter', 'Plot Number', 'Phase Number', 'Payment Amount', 'Status', 'Created Date', 'Created By', 'Payment Date', 'Payment Method', 'Reference', 'Evidence Name', 'Evidence File', 'Financial Year', 'Paid Amount', 'Remarks', 'Evidence 2 Name', 'Evidence 2 File'],
+    fields: ['ownerId', 'ownerName', 'title', 'quarter', 'plotNumber', 'phaseNumber', 'paymentAmount', 'status', 'createdDate', 'createdBy', 'paymentDate', 'paymentMethod', 'reference', 'evidenceName', 'evidenceFile', 'financialYear', 'paidAmount', 'remarks', 'evidenceName2', 'evidenceFile2'],
   },
   income: {
     name: 'Income Details',
-    headers: ['Income ID', 'Income Title', 'Description', 'Income Amount', 'Income Date', 'Financial Year', 'Income Status', 'Requested By', 'Approved By', 'Approved Date', 'Created Date', 'Comments', 'Evidence Name', 'Evidence File'],
-    fields: ['incomeId', 'title', 'description', 'amount', 'incomeDate', 'financialYear', 'status', 'requestedBy', 'approvedBy', 'approvedDate', 'createdDate', 'comments', 'evidenceName', 'evidenceFile'],
+    headers: ['Income ID', 'Income Title', 'Description', 'Income Amount', 'Income Date', 'Financial Year', 'Income Status', 'Requested By', 'Approved By', 'Approved Date', 'Created Date', 'Comments', 'Evidence Name', 'Evidence File', 'Evidence 2 Name', 'Evidence 2 File'],
+    fields: ['incomeId', 'title', 'description', 'amount', 'incomeDate', 'financialYear', 'status', 'requestedBy', 'approvedBy', 'approvedDate', 'createdDate', 'comments', 'evidenceName', 'evidenceFile', 'evidenceName2', 'evidenceFile2'],
   },
   financialYears: {
     name: 'Financial Year Configuration',
@@ -55,6 +55,10 @@ function normalizedRole(value) {
 
 function clean(value, maxLength = 500) {
   return String(value ?? '').trim().slice(0, maxLength);
+}
+
+function uniqueFiles(values) {
+  return [...new Set(values.map((value) => String(value || '').trim()).filter(Boolean))];
 }
 
 function isoDate(value = new Date()) {
@@ -135,16 +139,20 @@ function cellsToRecords(definition, rows) {
     ];
   });
   const legacyMaintenanceHeaders = maintenanceSheet ? definition.headers.slice(0, 10) : [];
-  const maintenanceHeadersWithoutPaymentDetails = maintenanceSheet ? definition.headers.slice(0, -2) : [];
-  const maintenanceHeadersWithPaidAmount = maintenanceSheet ? definition.headers.slice(0, -1) : [];
+  const maintenanceHeadersPreviousCurrent = maintenanceSheet ? definition.headers.slice(0, -2) : [];
+  const maintenanceHeadersPreviousWithPaidAmount = maintenanceSheet ? definition.headers.slice(0, -3) : [];
+  const maintenanceHeadersPreviousWithoutPaidAmount = maintenanceSheet ? definition.headers.slice(0, -4) : [];
   const maintenanceHeadersWithoutFinancialYear = maintenanceSheet ? definition.headers.slice(0, 15) : [];
   const legacyExpenseHeaders = expenseSheet ? definition.headers.slice(0, 8) : [];
   const expenseHeadersWithAttachments = expenseSheet ? definition.headers.slice(0, 10) : [];
   const expenseHeadersCurrent = expenseSheet ? definition.headers.slice(0, 11) : [];
-  const expenseHeadersWithEvidence = expenseSheet ? definition.headers.slice(0, -1) : [];
+  const expenseHeadersPreviousTwoFile = expenseSheet ? definition.headers.slice(0, -2) : [];
+  const expenseHeadersPreviousCurrent = expenseSheet ? definition.headers.slice(0, -4) : [];
+  const expenseHeadersWithEvidence = expenseSheet ? definition.headers.slice(0, -5) : [];
   const incomeSheet = definition.name === 'Income Details';
   const legacyIncomeHeaders = incomeSheet ? definition.headers.slice(0, 12) : [];
-  const headerVariants = ownerSheet ? ownerHeaderVariants : maintenanceSheet ? [legacyMaintenanceHeaders, maintenanceHeadersWithoutFinancialYear, maintenanceHeadersWithoutPaymentDetails, maintenanceHeadersWithPaidAmount] : expenseSheet ? [legacyExpenseHeaders, expenseHeadersWithAttachments, expenseHeadersCurrent, expenseHeadersWithEvidence] : incomeSheet ? [legacyIncomeHeaders] : [];
+  const incomeHeadersPreviousCurrent = incomeSheet ? definition.headers.slice(0, -2) : [];
+  const headerVariants = ownerSheet ? ownerHeaderVariants : maintenanceSheet ? [legacyMaintenanceHeaders, maintenanceHeadersWithoutFinancialYear, maintenanceHeadersPreviousCurrent, maintenanceHeadersPreviousWithPaidAmount, maintenanceHeadersPreviousWithoutPaidAmount] : expenseSheet ? [legacyExpenseHeaders, expenseHeadersWithAttachments, expenseHeadersCurrent, expenseHeadersWithEvidence, expenseHeadersPreviousCurrent, expenseHeadersPreviousTwoFile] : incomeSheet ? [legacyIncomeHeaders, incomeHeadersPreviousCurrent] : [];
   const matchingHeaders = headerVariants.find((headers) => headers.length === actualHeaders.length && headers.every((header, index) => actualHeaders[index] === header));
   const expectedHeaders = matchingHeaders || definition.headers;
   const fields = matchingHeaders ? expectedHeaders.map((header) => definition.headers.indexOf(header === 'Username' ? 'User Name' : header)).map((index) => definition.fields[index]) : definition.fields;
@@ -232,12 +240,20 @@ export class ExcelTreasuryRepository {
       for (const payment of data.maintenance) {
         payment.financialYear = maintenanceFinancialYear(payment);
         payment.evidenceName = String(payment.evidenceName || '').trim();
+        payment.evidenceName2 = String(payment.evidenceName2 || '').trim();
+        payment.evidenceFile2 = String(payment.evidenceFile2 || '').trim();
         payment.paidAmount = payment.paidAmount ?? '';
         payment.remarks = String(payment.remarks || '').trim();
       }
       for (const income of data.income || []) {
         income.evidenceName = String(income.evidenceName || '').trim();
         income.evidenceFile = String(income.evidenceFile || '').trim();
+        income.evidenceName2 = String(income.evidenceName2 || '').trim();
+        income.evidenceFile2 = String(income.evidenceFile2 || '').trim();
+      }
+      for (const expense of data.expenses || []) {
+        expense.attachmentName2 = String(expense.attachmentName2 || '').trim();
+        expense.attachmentFile2 = String(expense.attachmentFile2 || '').trim();
       }
       const schemaChanged = !SHEETS.owners.headers.every((header, index) => ownerHeaders[index] === header) || ownerHeaders.length !== SHEETS.owners.headers.length;
       const maintenanceSchemaChanged = !SHEETS.maintenance.headers.every((header, index) => maintenanceHeaders[index] === header) || maintenanceHeaders.length !== SHEETS.maintenance.headers.length;
@@ -351,8 +367,8 @@ export class ExcelTreasuryRepository {
     }));
     return {
       ownerCount: data.owners.length,
-      expenses: clientData.expenses.map(({ id, title, description, expenseType, submittedAt, status, amount, owner }) => ({
-        id, title, description, expenseType, submittedAt, status, amount, owner,
+      expenses: clientData.expenses.map(({ id, title, description, expenseType, expenseTypeDetails, paymentNumber, submittedAt, status, amount, owner }) => ({
+        id, title, description, expenseType, expenseTypeDetails, paymentNumber, submittedAt, status, amount, owner,
       })),
       maintenance,
       payments: maintenance,
@@ -482,19 +498,19 @@ export class ExcelTreasuryRepository {
       const expenseCount = data.expenses.length;
       const maintenanceCount = data.maintenance.length;
       const deletedExpenseFiles = data.expenses
-        .filter((item) => normalizedPhone(item.requestedBy) === mobileNumber && item.attachmentFile)
-        .map((item) => item.attachmentFile);
+        .filter((item) => normalizedPhone(item.requestedBy) === mobileNumber)
+        .flatMap((item) => [item.attachmentFile, item.attachmentFile2, item.evidenceFile]);
       const deletedEvidenceFiles = data.maintenance
-        .filter((item) => String(item.ownerId) === String(owner.ownerId) && item.evidenceFile)
-        .map((item) => item.evidenceFile);
+        .filter((item) => String(item.ownerId) === String(owner.ownerId))
+        .flatMap((item) => [item.evidenceFile, item.evidenceFile2]);
       data.expenses = data.expenses.filter((item) => normalizedPhone(item.requestedBy) !== mobileNumber);
       data.maintenance = data.maintenance.filter((item) => String(item.ownerId) !== String(owner.ownerId));
       return {
         owner: { id: owner.ownerId, name: owner.name },
         deletedExpenses: expenseCount - data.expenses.length,
-        deletedExpenseFiles,
+        deletedExpenseFiles: uniqueFiles(deletedExpenseFiles),
         deletedMaintenance: maintenanceCount - data.maintenance.length,
-        deletedEvidenceFiles,
+        deletedEvidenceFiles: uniqueFiles(deletedEvidenceFiles),
       };
     });
   }
@@ -632,7 +648,12 @@ export class ExcelTreasuryRepository {
         comments: clean(input.comments, 1000),
         evidenceName: clean(input.evidenceName, 160),
         evidenceFile: clean(input.evidenceFile, 50),
+        evidenceName2: clean(input.evidenceName2, 160),
+        evidenceFile2: clean(input.evidenceFile2, 50),
       };
+      if ([record.evidenceFile, record.evidenceFile2].some((filename) => filename && !isExpenseAttachmentFilename(filename))) {
+        throw new Error('The income evidence file is invalid.');
+      }
       data.income.push(record);
       return { ...record, id: record.incomeId };
     });
@@ -652,6 +673,11 @@ export class ExcelTreasuryRepository {
       record.comments = clean(input.comments, 1000);
       if (input.evidenceName !== undefined) record.evidenceName = clean(input.evidenceName, 160);
       if (input.evidenceFile !== undefined) record.evidenceFile = clean(input.evidenceFile, 50);
+      if (input.evidenceName2 !== undefined) record.evidenceName2 = clean(input.evidenceName2, 160);
+      if (input.evidenceFile2 !== undefined) record.evidenceFile2 = clean(input.evidenceFile2, 50);
+      if ([record.evidenceFile, record.evidenceFile2].some((filename) => filename && !isExpenseAttachmentFilename(filename))) {
+        throw new Error('The income evidence file is invalid.');
+      }
       if (!record.title || !Number.isFinite(record.amount) || record.amount <= 0) throw new Error('Enter a title and income amount greater than zero.');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(record.incomeDate) || !/^\d{4}-\d{2}$/.test(record.financialYear)) throw new Error('Enter a valid income date and financial year.');
       return { ...record, id: record.incomeId };
@@ -661,7 +687,7 @@ export class ExcelTreasuryRepository {
   async canAccessIncomeAttachment(filename, user) {
     if (!isExpenseAttachmentFilename(filename)) return false;
     const data = await this.read();
-    const record = data.income.find((item) => item.evidenceFile === filename);
+    const record = data.income.find((item) => [item.evidenceFile, item.evidenceFile2].includes(filename));
     if (!record) return false;
     return user.app_metadata.role === 'admin' || String(record.requestedBy) === String(user.app_metadata.ownerId || user.id);
   }
@@ -694,6 +720,8 @@ export class ExcelTreasuryRepository {
       if (!owner) throw Object.assign(new Error('Your account is not linked to an Owner profile.'), { status: 403 });
       const expenseType = clean(input.expenseType, 40);
       if (!EXPENSE_TYPES.includes(expenseType)) throw new Error('Choose a valid Expense Type.');
+      const expenseTypeDetails = expenseType === 'Other' ? clean(input.expenseTypeDetails, 500) : '';
+      if (expenseType === 'Other' && !expenseTypeDetails) throw new Error('Enter details for the Other expense type.');
       const amount = Number(input.amount);
       const title = clean(input.title, 120);
       if (!title || !Number.isFinite(amount) || amount <= 0) throw new Error('Enter a title and an amount greater than zero.');
@@ -710,14 +738,60 @@ export class ExcelTreasuryRepository {
         status: 'Pending',
         attachmentName: clean(input.attachmentName, 160),
         attachmentFile: clean(input.attachmentFile, 50),
-        evidenceName: clean(input.attachmentName || input.evidenceName, 160),
-        evidenceFile: clean(input.attachmentFile || input.evidenceFile, 50),
+        evidenceName: clean(input.attachmentName, 160),
+        evidenceFile: clean(input.attachmentFile, 50),
+        attachmentName2: clean(input.attachmentName2, 160),
+        attachmentFile2: clean(input.attachmentFile2, 50),
         financialYear: recordFinancialYear,
         expenseType,
+        expenseTypeDetails,
+        paymentNumber: clean(input.paymentNumber, 120),
       };
       if (expense.attachmentFile && !isExpenseAttachmentFilename(expense.attachmentFile)) throw new Error('The attachment file is invalid.');
+      if (expense.attachmentFile2 && !isExpenseAttachmentFilename(expense.attachmentFile2)) throw new Error('The second attachment file is invalid.');
       data.expenses.push(expense);
       return publicExpense(expense);
+    });
+  }
+
+  async updateExpense(expenseId, input, user) {
+    this.requireAdmin(user);
+    return this.transaction((data) => {
+      const expense = data.expenses.find((item) => item.expenseId === String(expenseId));
+      if (!expense) throw new Error('Expense request not found.');
+      if (expense.status !== 'Pending') throw new Error('Only pending expense requests can be edited.');
+
+      const expenseType = clean(input.expenseType, 40);
+      if (!EXPENSE_TYPES.includes(expenseType)) throw new Error('Choose a valid Expense Type.');
+      const expenseTypeDetails = expenseType === 'Other' ? clean(input.expenseTypeDetails, 500) : '';
+      if (expenseType === 'Other' && !expenseTypeDetails) throw new Error('Enter details for the Other expense type.');
+      const amount = Number(input.amount);
+      const title = clean(input.title, 120);
+      const financialYear = clean(input.financialYear, 9);
+      if (!title || !Number.isFinite(amount) || amount <= 0) throw new Error('Enter a title and an amount greater than zero.');
+      if (!/^\d{4}-\d{2}$/.test(financialYear)) throw new Error('Enter a valid financial year.');
+
+      const previousAttachmentFiles = uniqueFiles([expense.attachmentFile, expense.attachmentFile2, expense.evidenceFile]);
+      expense.title = title;
+      expense.description = clean(input.description, 1000);
+      expense.comment = clean(input.comment, 1000);
+      expense.amount = amount;
+      expense.expenseType = expenseType;
+      expense.expenseTypeDetails = expenseTypeDetails;
+      expense.paymentNumber = clean(input.paymentNumber, 120);
+      expense.financialYear = financialYear;
+      if (input.attachmentName !== undefined) expense.attachmentName = clean(input.attachmentName, 160);
+      if (input.attachmentFile !== undefined) {
+        expense.attachmentFile = clean(input.attachmentFile, 50);
+        expense.evidenceName = expense.attachmentName;
+        expense.evidenceFile = expense.attachmentFile;
+      }
+      if (input.attachmentName2 !== undefined) expense.attachmentName2 = clean(input.attachmentName2, 160);
+      if (input.attachmentFile2 !== undefined) expense.attachmentFile2 = clean(input.attachmentFile2, 50);
+      if ([expense.attachmentFile, expense.attachmentFile2].some((filename) => filename && !isExpenseAttachmentFilename(filename))) {
+        throw new Error('The attachment file is invalid.');
+      }
+      return { expense: publicExpense(expense), previousAttachmentFiles };
     });
   }
 
@@ -748,14 +822,18 @@ export class ExcelTreasuryRepository {
       const index = data.expenses.findIndex((item) => item.expenseId === String(expenseId));
       if (index < 0) throw new Error('Expense request not found.');
       const [expense] = data.expenses.splice(index, 1);
-      return { id: expense.expenseId, title: expense.title, attachmentFile: expense.attachmentFile || '' };
+      return {
+        id: expense.expenseId,
+        title: expense.title,
+        attachmentFiles: uniqueFiles([expense.attachmentFile, expense.attachmentFile2, expense.evidenceFile]),
+      };
     });
   }
 
   async canAccessExpenseAttachment(attachmentFile, user) {
     if (user.app_metadata.role !== 'admin') return false;
     const data = await this.read();
-    return data.expenses.some((item) => item.attachmentFile === attachmentFile);
+    return data.expenses.some((item) => [item.attachmentFile, item.attachmentFile2, item.evidenceFile].includes(attachmentFile));
   }
 
   async generateQuarterlyMaintenance({ ownerIds, ownerId, phase, quarter, financialYear, quarterlyAmount }, user) {
@@ -803,6 +881,8 @@ export class ExcelTreasuryRepository {
           reference: '',
           evidenceName: '',
           evidenceFile: '',
+          evidenceName2: '',
+          evidenceFile2: '',
           financialYear: fy,
           paidAmount: '',
           remarks: '',
@@ -832,7 +912,7 @@ export class ExcelTreasuryRepository {
     });
   }
 
-  async updateAdminMaintenanceDetails({ ownerId, title, quarter, paymentDate, paymentMethod, paidAmount, reference, remarks, evidenceFile, evidenceName }, user) {
+  async updateAdminMaintenanceDetails({ ownerId, title, quarter, paymentDate, paymentMethod, paidAmount, reference, remarks, evidenceFile, evidenceName, evidenceFile2, evidenceName2 }, user) {
     this.requireAdmin(user);
     return this.transaction((data) => {
       const record = data.maintenance.find((item) => item.ownerId === String(ownerId) && item.title === String(title) && item.quarter === String(quarter));
@@ -854,25 +934,32 @@ export class ExcelTreasuryRepository {
       if (!Number.isSafeInteger(amountInCents) || amountInCents <= 0 || amountInCents !== dueInCents) {
         throw new Error('Paid amount must equal the full maintenance amount due.');
       }
-      const finalEvidenceFile = evidenceFile || record.evidenceFile || '';
-      if (!finalEvidenceFile || (!isEvidenceDataUri(finalEvidenceFile) && !isEvidenceFilename(finalEvidenceFile) && !isDriveEvidenceReference(finalEvidenceFile))) {
+      const replacesEvidence = Boolean(evidenceFile || evidenceFile2);
+      const finalEvidenceFiles = replacesEvidence
+        ? [evidenceFile, evidenceFile2].filter(Boolean)
+        : [record.evidenceFile, record.evidenceFile2].filter(Boolean);
+      if (!finalEvidenceFiles.length || finalEvidenceFiles.some((file) => !isEvidenceDataUri(file) && !isEvidenceFilename(file) && !isDriveEvidenceReference(file))) {
         throw new Error('Upload valid JPG, PNG, or PDF payment evidence before marking this payment as paid.');
       }
 
-      const previousEvidenceFile = record.evidenceFile || '';
+      const previousEvidenceFiles = uniqueFiles([record.evidenceFile, record.evidenceFile2]);
       record.paymentDate = normalizedDate;
       record.paymentMethod = paymentMethod;
       record.reference = clean(reference, 120);
       record.paidAmount = amountInCents / 100;
       record.remarks = clean(remarks, 500);
-      record.evidenceFile = finalEvidenceFile;
-      if (evidenceFile) record.evidenceName = clean(evidenceName, 120);
+      if (replacesEvidence) {
+        record.evidenceFile = evidenceFile || '';
+        record.evidenceName = clean(evidenceName, 120);
+        record.evidenceFile2 = evidenceFile2 || '';
+        record.evidenceName2 = clean(evidenceName2, 120);
+      }
       record.status = 'Paid';
-      return { payment: publicMaintenance(record), previousEvidenceFile };
+      return { payment: publicMaintenance(record), previousEvidenceFile: previousEvidenceFiles[0] || '', previousEvidenceFiles };
     });
   }
 
-  async updateOwnerMaintenanceDetails({ title, quarter, paymentDate, paymentMethod, paidAmount, reference, remarks, evidenceFile, evidenceName }, user) {
+  async updateOwnerMaintenanceDetails({ title, quarter, paymentDate, paymentMethod, paidAmount, reference, remarks, evidenceFile, evidenceName, evidenceFile2, evidenceName2 }, user) {
     return this.transaction((data) => {
       const ownerId = String(user.app_metadata.ownerId || user.id || '');
       if (!ownerId) throw Object.assign(new Error('No Owner ID is linked to this account.'), { status: 403 });
@@ -893,25 +980,28 @@ export class ExcelTreasuryRepository {
       if (!Number.isSafeInteger(amountInCents) || amountInCents <= 0 || amountInCents !== dueInCents) {
         throw new Error('Paid amount must equal the full maintenance amount due.');
       }
-      if (!evidenceFile || (!isEvidenceDataUri(evidenceFile) && !isEvidenceFilename(evidenceFile) && !isDriveEvidenceReference(evidenceFile))) {
+      const submittedEvidenceFiles = [evidenceFile, evidenceFile2].filter(Boolean);
+      if (!submittedEvidenceFiles.length || submittedEvidenceFiles.some((file) => !isEvidenceDataUri(file) && !isEvidenceFilename(file) && !isDriveEvidenceReference(file))) {
         throw new Error('Upload valid JPG, PNG, or PDF payment evidence before submitting.');
       }
-      const previousEvidenceFile = record.evidenceFile || '';
+      const previousEvidenceFiles = uniqueFiles([record.evidenceFile, record.evidenceFile2]);
       record.paymentDate = normalizedDate;
       record.paymentMethod = paymentMethod;
       record.reference = clean(reference, 120);
       record.paidAmount = amountInCents / 100;
       record.remarks = clean(remarks, 500);
-      if (evidenceFile) record.evidenceFile = evidenceFile;
+      record.evidenceFile = evidenceFile || '';
       record.evidenceName = clean(evidenceName, 120);
+      record.evidenceFile2 = evidenceFile2 || '';
+      record.evidenceName2 = clean(evidenceName2, 120);
       record.status = 'Pending Approval';
-      return { payment: publicMaintenance(record), previousEvidenceFile };
+      return { payment: publicMaintenance(record), previousEvidenceFile: previousEvidenceFiles[0] || '', previousEvidenceFiles };
     });
   }
 
   async canAccessMaintenanceEvidence(evidenceFile, user) {
     const data = await this.read();
-    return data.maintenance.some((item) => item.evidenceFile === evidenceFile
+    return data.maintenance.some((item) => [item.evidenceFile, item.evidenceFile2].includes(evidenceFile)
       && (user.app_metadata.role === 'admin' || String(item.ownerId) === String(user.app_metadata.ownerId)));
   }
 
@@ -921,7 +1011,7 @@ export class ExcelTreasuryRepository {
       const index = data.maintenance.findIndex((item) => item.ownerId === String(ownerId) && item.title === String(title) && item.quarter === String(quarter));
       if (index < 0) throw new Error('Maintenance record not found.');
       const [record] = data.maintenance.splice(index, 1);
-      return publicMaintenance(record);
+      return { ...publicMaintenance(record), evidenceFiles: uniqueFiles([record.evidenceFile, record.evidenceFile2]) };
     });
   }
 }
