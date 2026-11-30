@@ -623,11 +623,11 @@ function TreasuryApp({ role, user, onSignOut }) {
     setEditingOwner(null);
   }
 
-  async function updateExpenseStatus(expense, status) {
+  async function updateExpenseStatus(expense, status, evidenceFiles = []) {
     const updated = { ...expense, status };
     setBusy(true);
     try {
-      const result = demoMode ? null : await request('updateExpenseStatus', { id: expense.id, status });
+      const result = demoMode ? null : await request('updateExpenseStatus', { id: expense.id, status, evidenceFiles });
       setData((current) => ({ ...current, expenses: current.expenses.map((item) => item.id === expense.id ? result?.expense || updated : item) }));
       setSelectedExpense(null);
       notify(demoMode ? `Request ${status.toLowerCase()} in this browser.` : `Request ${status.toLowerCase()}.`);
@@ -1044,7 +1044,7 @@ function TreasuryApp({ role, user, onSignOut }) {
         </div>
       </Modal>}
       {selectedOwner && <Modal title="Owner details" onClose={() => setSelectedOwner(null)}><OwnerDetail owner={selectedOwner} maintenance={(data.maintenance || []).filter((payment) => payment.ownerId === selectedOwner.id)} viewOnly={role === 'owner'} onEdit={() => { setEditingOwner(selectedOwner); setSelectedOwner(null); setModal('owner'); }} onDelete={deleteOwner} /></Modal>}
-      {selectedExpense && <Modal title="Expense request" onClose={() => setSelectedExpense(null)}><ExpenseDetail expense={selectedExpense} canReview={role === 'admin'} onEdit={() => { setSelectedExpense(null); openExpenseEditor(selectedExpense); }} onUpdate={updateExpenseStatus} onPay={role === 'admin' ? () => updateExpenseStatus(selectedExpense, 'Paid') : null} onDelete={deleteExpense} busy={busy} /></Modal>}
+      {selectedExpense && <Modal title="Expense request" onClose={() => setSelectedExpense(null)}><ExpenseDetail expense={selectedExpense} canReview={role === 'admin'} onEdit={() => { setSelectedExpense(null); openExpenseEditor(selectedExpense); }} onUpdate={updateExpenseStatus} onPay={role === 'admin' ? (evidenceFiles) => updateExpenseStatus(selectedExpense, 'Paid', evidenceFiles) : null} onDelete={deleteExpense} busy={busy} /></Modal>}
     </div>
   );
 }
@@ -1850,10 +1850,36 @@ function OwnerDetail({ owner, maintenance = [], viewOnly = false, onEdit, onDele
 }
 
 function ExpenseDetail({ expense, canReview, onEdit, onUpdate, onPay, onDelete, busy }) {
+  const [selectedPaymentEvidence, setSelectedPaymentEvidence] = useState([]);
   const attachments = [
     { filename: expense.attachmentFile || expense.evidenceFile, name: expense.attachmentName || expense.evidenceName },
     { filename: expense.attachmentFile2, name: expense.attachmentName2 },
   ].filter((file) => file.filename);
+  const paymentEvidence = [
+    { filename: expense.paymentEvidenceFile, name: expense.paymentEvidenceName },
+    { filename: expense.paymentEvidenceFile2, name: expense.paymentEvidenceName2 },
+  ].filter((file) => file.filename);
+  const upiAddress = String(expense.paymentNumber || '').trim();
+  const hasUpiAddress = /^[A-Za-z0-9._-]{2,256}@[A-Za-z0-9.-]{2,64}$/.test(upiAddress);
+  const gpayParams = new URLSearchParams({
+    pa: upiAddress,
+    pn: expense.owner || expense.requestedBy || 'SSN Treasury',
+    am: Number(expense.amount).toFixed(2),
+    cu: 'INR',
+    tn: expense.title || expense.description || 'Expense payment',
+  });
+  const upiPaymentUrl = hasUpiAddress ? `upi://pay?${gpayParams.toString()}` : '';
+
+  async function savePaymentEvidence() {
+    try {
+      validateUploadFiles(selectedPaymentEvidence, { maintenanceEvidence: true });
+      const uploads = await Promise.all(selectedPaymentEvidence.map(encodeEvidenceFile));
+      await onPay(uploads);
+    } catch (error) {
+      window.alert(error.message || 'Payment evidence could not be uploaded.');
+    }
+  }
+
   return <div className="expense-detail">
     <div className="detail-top"><StatusPill status={expense.status} /><span className="mono-cell">{expense.id}</span></div>
     <h3>{expense.title || expense.description}</h3>
@@ -1868,12 +1894,66 @@ function ExpenseDetail({ expense, canReview, onEdit, onUpdate, onPay, onDelete, 
       <span>Approved by</span><strong>{expense.approvedBy || '—'}</strong>
       <span>Financial Year</span><strong>{expense.financialYear || 'Unassigned'}</strong>
       {attachments.length > 0 && <><span>Evidence</span><strong className="attachment-list">{attachments.map((file) => <ExpenseAttachmentLink key={file.filename} filename={file.filename} originalName={file.name} />)}</strong></>}
+      {paymentEvidence.length > 0 && <><span>Payment evidence</span><strong className="attachment-list">{paymentEvidence.map((file) => <ExpensePaymentEvidenceLink key={file.filename} filename={file.filename} originalName={file.name} />)}</strong></>}
     </div>
+    {canReview && expense.status === 'Approved' && upiAddress && <div className="expense-payment-link">
+      {hasUpiAddress
+        ? <><a className="button button-quiet" href={upiPaymentUrl}><ArrowUpRight size={15} /> Open UPI payment app</a><small>Choose Google Pay if prompted.</small></>
+        : <small>To prefill payment, enter a UPI ID. Search for {upiAddress} manually in Google Pay.</small>}
+    </div>}
     {expense.status === 'Pending' && canReview && <div className="detail-actions"><button className="button button-quiet" onClick={onEdit} disabled={busy}>Edit request</button><button className="button button-quiet" onClick={() => onUpdate(expense, 'Rejected')} disabled={busy}>Reject</button><button className="button button-primary" onClick={() => onUpdate(expense, 'Approved')} disabled={busy}><Check size={16} /> Approve request</button></div>}
     {expense.status === 'Pending' && !canReview && <div className="detail-actions"><p>Your request is waiting for treasury review.</p></div>}
-    {expense.status === 'Approved' && canReview && <div className="detail-actions"><button className="button button-primary" onClick={onPay} disabled={busy}><Check size={16} /> Mark as paid</button></div>}
+    {canReview && ['Approved', 'Paid'].includes(expense.status) && <div className="payment-evidence-upload">
+      <label htmlFor="expense-payment-evidence"><Paperclip size={15} /> Upload payment evidence <input id="expense-payment-evidence" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" onChange={(event) => {
+        const files = Array.from(event.target.files || []);
+        try {
+          validateUploadFiles(files, { maintenanceEvidence: true });
+          setSelectedPaymentEvidence(files);
+        } catch (error) {
+          event.target.value = '';
+          setSelectedPaymentEvidence([]);
+          window.alert(error.message);
+        }
+      }} /></label>
+      <small>Up to 2 files: PDF up to 10 MB, or JPG, PNG, WebP up to 4 MB each.</small>
+      {selectedPaymentEvidence.length > 0 && <small className="selected-payment-evidence">{selectedPaymentEvidence.map((file) => file.name).join(', ')}</small>}
+      {expense.status === 'Paid' && paymentEvidence.length > 0 && <small>Uploading new files replaces the current payment evidence.</small>}
+    </div>}
+    {expense.status === 'Approved' && canReview && <div className="detail-actions"><button className="button button-primary" onClick={savePaymentEvidence} disabled={busy}><Check size={16} /> Mark as paid</button></div>}
+    {expense.status === 'Paid' && canReview && selectedPaymentEvidence.length > 0 && <div className="detail-actions"><button className="button button-primary" onClick={savePaymentEvidence} disabled={busy}><Check size={16} /> Save payment evidence</button></div>}
     {canReview && <div className="detail-actions"><button className="button button-quiet button-danger" onClick={() => onDelete(expense)} disabled={busy}><Trash2 size={15} /> Delete request</button></div>}
   </div>;
+}
+
+function ExpensePaymentEvidenceLink({ filename, originalName }) {
+  const [evidenceUrl, setEvidenceUrl] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    let objectUrl = '';
+    const session = readSession();
+    if (!session?.access_token || !filename) return undefined;
+    fetch(`${API_URL}/expenses/payment-evidence/${encodeURIComponent(filename)}`, {
+      headers: { Authorization: `Bearer ${session.access_token}` },
+    }).then((response) => {
+      if (!response.ok) throw new Error('Payment evidence is unavailable.');
+      return response.blob();
+    }).then((blob) => {
+      objectUrl = URL.createObjectURL(blob);
+      if (active) setEvidenceUrl(objectUrl);
+      else URL.revokeObjectURL(objectUrl);
+    }).catch(() => {
+      if (active) setEvidenceUrl('');
+    });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [filename]);
+
+  return evidenceUrl
+    ? <a className="attachment-link" href={evidenceUrl} target="_blank" rel="noreferrer">{originalName || 'View payment evidence'}</a>
+    : <span className="evidence-hint">Loading payment evidence...</span>;
 }
 
 function ExpenseAttachmentLink({ filename, originalName }) {

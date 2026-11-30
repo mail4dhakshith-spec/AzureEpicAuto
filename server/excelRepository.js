@@ -19,8 +19,8 @@ export const SHEETS = {
   },
   expenses: {
     name: 'Expense Details',
-    headers: ['Expense ID', 'Title', 'Description', 'Comment', 'Amount', 'Approved By', 'Requested By', 'Status', 'Attachment Name', 'Attachment File', 'Expense Type', 'Evidence Name', 'Evidence File', 'Financial Year', 'Attachment 2 Name', 'Attachment 2 File', 'Expense Type Details', 'Payment Number / UPI ID'],
-    fields: ['expenseId', 'title', 'description', 'comment', 'amount', 'approvedBy', 'requestedBy', 'status', 'attachmentName', 'attachmentFile', 'expenseType', 'evidenceName', 'evidenceFile', 'financialYear', 'attachmentName2', 'attachmentFile2', 'expenseTypeDetails', 'paymentNumber'],
+    headers: ['Expense ID', 'Title', 'Description', 'Comment', 'Amount', 'Approved By', 'Requested By', 'Status', 'Attachment Name', 'Attachment File', 'Expense Type', 'Evidence Name', 'Evidence File', 'Financial Year', 'Attachment 2 Name', 'Attachment 2 File', 'Expense Type Details', 'Payment Number / UPI ID', 'Payment Evidence Name', 'Payment Evidence File', 'Payment Evidence 2 Name', 'Payment Evidence 2 File'],
+    fields: ['expenseId', 'title', 'description', 'comment', 'amount', 'approvedBy', 'requestedBy', 'status', 'attachmentName', 'attachmentFile', 'expenseType', 'evidenceName', 'evidenceFile', 'financialYear', 'attachmentName2', 'attachmentFile2', 'expenseTypeDetails', 'paymentNumber', 'paymentEvidenceName', 'paymentEvidenceFile', 'paymentEvidenceName2', 'paymentEvidenceFile2'],
   },
   maintenance: {
     name: 'Maintenance Payment Details',
@@ -338,6 +338,10 @@ export class ExcelTreasuryRepository {
       for (const expense of data.expenses || []) {
         expense.attachmentName2 = String(expense.attachmentName2 || '').trim();
         expense.attachmentFile2 = String(expense.attachmentFile2 || '').trim();
+        expense.paymentEvidenceName = String(expense.paymentEvidenceName || '').trim();
+        expense.paymentEvidenceFile = String(expense.paymentEvidenceFile || '').trim();
+        expense.paymentEvidenceName2 = String(expense.paymentEvidenceName2 || '').trim();
+        expense.paymentEvidenceFile2 = String(expense.paymentEvidenceFile2 || '').trim();
       }
       const schemaChanged = !SHEETS.owners.headers.every((header, index) => ownerHeaders[index] === header) || ownerHeaders.length !== SHEETS.owners.headers.length;
       const maintenanceSchemaChanged = !SHEETS.maintenance.headers.every((header, index) => maintenanceHeaders[index] === header) || maintenanceHeaders.length !== SHEETS.maintenance.headers.length;
@@ -614,16 +618,21 @@ export class ExcelTreasuryRepository {
       const deletedExpenseFiles = data.expenses
         .filter((item) => normalizedPhone(item.requestedBy) === mobileNumber)
         .flatMap((item) => [item.attachmentFile, item.attachmentFile2, item.evidenceFile]);
+      const deletedExpensePaymentEvidenceFiles = data.expenses
+        .filter((item) => normalizedPhone(item.requestedBy) === mobileNumber)
+        .flatMap((item) => [item.paymentEvidenceFile, item.paymentEvidenceFile2]);
       const deletedEvidenceFiles = data.maintenance
         .filter((item) => String(item.ownerId) === String(owner.ownerId))
         .flatMap((item) => [item.evidenceFile, item.evidenceFile2]);
       removeExcelPaymentEvidence(data, deletedEvidenceFiles);
+      removeExcelPaymentEvidence(data, deletedExpensePaymentEvidenceFiles);
       data.expenses = data.expenses.filter((item) => normalizedPhone(item.requestedBy) !== mobileNumber);
       data.maintenance = data.maintenance.filter((item) => String(item.ownerId) !== String(owner.ownerId));
       return {
         owner: { id: owner.ownerId, name: owner.name },
         deletedExpenses: expenseCount - data.expenses.length,
         deletedExpenseFiles: uniqueFiles(deletedExpenseFiles),
+        deletedExpensePaymentEvidenceFiles: uniqueFiles(deletedExpensePaymentEvidenceFiles),
         deletedMaintenance: maintenanceCount - data.maintenance.length,
         deletedEvidenceFiles: uniqueFiles(deletedEvidenceFiles),
       };
@@ -910,12 +919,22 @@ export class ExcelTreasuryRepository {
     });
   }
 
-  async updateExpenseStatus(expenseId, status, comment, user) {
+  async updateExpenseStatus(expenseId, status, comment, user, preparedEvidence = []) {
     return this.transaction((data) => {
       const expense = data.expenses.find((item) => item.expenseId === String(expenseId));
       if (!expense) throw new Error('Expense request not found.');
       const actor = actorName(user);
-      if (status === 'Paid' && expense.status === 'Approved') {
+      if (status === 'Paid' && ['Approved', 'Paid'].includes(expense.status)) {
+        if (preparedEvidence.length > 2) throw new Error('Choose no more than 2 payment evidence files.');
+        if (preparedEvidence.length) {
+          const previousEvidenceFiles = uniqueFiles([expense.paymentEvidenceFile, expense.paymentEvidenceFile2]);
+          addPreparedPaymentEvidence(data, preparedEvidence);
+          expense.paymentEvidenceName = clean(preparedEvidence[0].evidenceName, 120);
+          expense.paymentEvidenceFile = preparedEvidence[0].evidenceFile;
+          expense.paymentEvidenceName2 = clean(preparedEvidence[1]?.evidenceName, 120);
+          expense.paymentEvidenceFile2 = preparedEvidence[1]?.evidenceFile || '';
+          removeExcelPaymentEvidence(data, previousEvidenceFiles);
+        }
         expense.status = 'Paid';
         return publicExpense(expense);
       }
@@ -937,10 +956,12 @@ export class ExcelTreasuryRepository {
       const index = data.expenses.findIndex((item) => item.expenseId === String(expenseId));
       if (index < 0) throw new Error('Expense request not found.');
       const [expense] = data.expenses.splice(index, 1);
+      removeExcelPaymentEvidence(data, [expense.paymentEvidenceFile, expense.paymentEvidenceFile2]);
       return {
         id: expense.expenseId,
         title: expense.title,
         attachmentFiles: uniqueFiles([expense.attachmentFile, expense.attachmentFile2, expense.evidenceFile]),
+        paymentEvidenceFiles: uniqueFiles([expense.paymentEvidenceFile, expense.paymentEvidenceFile2]),
       };
     });
   }
@@ -949,6 +970,12 @@ export class ExcelTreasuryRepository {
     if (user.app_metadata.role !== 'admin') return false;
     const data = await this.read();
     return data.expenses.some((item) => [item.attachmentFile, item.attachmentFile2, item.evidenceFile].includes(attachmentFile));
+  }
+
+  async canAccessExpensePaymentEvidence(evidenceFile, user) {
+    if (user.app_metadata.role !== 'admin') return false;
+    const data = await this.read();
+    return data.expenses.some((item) => [item.paymentEvidenceFile, item.paymentEvidenceFile2].includes(evidenceFile));
   }
 
   async generateQuarterlyMaintenance({ ownerIds, ownerId, phase, quarter, financialYear, quarterlyAmount }, user) {

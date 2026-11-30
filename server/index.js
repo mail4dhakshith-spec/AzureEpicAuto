@@ -299,6 +299,34 @@ async function serveExpenseAttachment(request, response) {
   }
 }
 
+async function serveExpensePaymentEvidence(request, response) {
+  if (request.method !== 'GET') return sendJson(response, 404, { error: 'Route not found.' });
+  let filename = '';
+  try {
+    filename = decodeURIComponent(request.url?.match(/^\/api\/expenses\/payment-evidence\/([^/?]+)$/)?.[1] || '');
+  } catch {
+    return sendJson(response, 404, { error: 'Evidence file not found.' });
+  }
+  if (!isEvidenceReference(filename)) return sendJson(response, 404, { error: 'Evidence file not found.' });
+  try {
+    const user = await verifyUser(request);
+    if (user.app_metadata.role !== 'admin' || !await repository.canAccessExpensePaymentEvidence(filename, user)) {
+      return sendJson(response, 404, { error: 'Evidence file not found.' });
+    }
+    const evidence = await readPaymentEvidence(filename, repository, evidenceDirectory, drive);
+    response.writeHead(200, {
+      'Content-Type': evidence.mediaType,
+      'Content-Length': evidence.buffer.length,
+      'Content-Disposition': `inline; filename="${path.basename(evidence.filename || 'payment-evidence')}"`,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return response.end(evidence.buffer);
+  } catch (error) {
+    return sendJson(response, error.status || 404, { error: error.status ? error.message : 'Evidence file not found.' });
+  }
+}
+
 async function api(request, response) {
   if (request.method === 'GET' && request.url === '/api/health') {
     const data = await repository.read().catch(() => null);
@@ -417,8 +445,11 @@ async function api(request, response) {
         result = await repository.deleteOwner(body.id);
         await Promise.all(result.deletedEvidenceFiles.filter((filename) => !isExcelEvidenceReference(filename))
           .map((filename) => removePaymentEvidence(filename, repository, evidenceDirectory, drive)));
+        await Promise.all(result.deletedExpensePaymentEvidenceFiles.filter((filename) => !isExcelEvidenceReference(filename))
+          .map((filename) => removePaymentEvidence(filename, repository, evidenceDirectory, drive)));
         await Promise.all(result.deletedExpenseFiles.map((filename) => removeExpenseAttachment(filename, expenseAttachmentDirectory)));
         delete result.deletedEvidenceFiles;
+        delete result.deletedExpensePaymentEvidenceFiles;
         delete result.deletedExpenseFiles;
         break;
       case 'createExpense':
@@ -479,15 +510,24 @@ async function api(request, response) {
         }
         break;
       }
-      case 'updateExpenseStatus':
+      case 'updateExpenseStatus': {
         requireAdmin(user);
-        result = { expense: await repository.updateExpenseStatus(body.id, body.status, body.comment, user) };
+        const uploads = getUploads(body, 'evidenceFiles', 'evidence');
+        if (body.status !== 'Paid' && uploads.length) {
+          throw Object.assign(new Error('Payment evidence can only be uploaded when marking an expense Paid.'), { status: 400 });
+        }
+        const preparedEvidence = uploads.map(preparePaymentEvidence);
+        result = { expense: await repository.updateExpenseStatus(body.id, body.status, body.comment, user, preparedEvidence) };
         break;
+      }
       case 'deleteExpense':
         requireAdmin(user);
         result = { deletedExpense: await repository.deleteExpense(body.id) };
         await Promise.all(result.deletedExpense.attachmentFiles.map((filename) => removeExpenseAttachment(filename, expenseAttachmentDirectory)));
+        await Promise.all(result.deletedExpense.paymentEvidenceFiles.filter((filename) => !isExcelEvidenceReference(filename))
+          .map((filename) => removePaymentEvidence(filename, repository, evidenceDirectory, drive)));
         delete result.deletedExpense.attachmentFiles;
+        delete result.deletedExpense.paymentEvidenceFiles;
         break;
       case 'saveFinancialYear':
         requireAdmin(user);
@@ -626,6 +666,7 @@ const server = http.createServer((request, response) => {
   if (request.url === '/api/auth/forgot-password') return forgotPassword(request, response);
   if (request.url === '/api/auth/session') return authSession(request, response);
   if (request.url?.startsWith('/api/maintenance/evidence/')) return servePaymentEvidence(request, response);
+  if (request.url?.startsWith('/api/expenses/payment-evidence/')) return serveExpensePaymentEvidence(request, response);
   if (request.url?.startsWith('/api/expenses/attachments/')) return serveExpenseAttachment(request, response);
   if (request.url?.startsWith('/api/income/attachments/')) return serveIncomeAttachment(request, response);
   if (request.url?.startsWith('/api/')) return api(request, response);

@@ -228,6 +228,54 @@ test('creates unique expenses and records approvals, rejection history, and paym
   });
 });
 
+test('stores expense payment evidence separately and restricts access to Admins', async () => {
+  await withRepository(async (repository) => {
+    const owner = await repository.createOwner(ownerInput('Payment Evidence Owner', '+15551000061', 'Phase 1', 'A-61'), admin);
+    const ownerSession = { id: owner.id, app_metadata: { role: 'owner', ownerId: owner.id } };
+    const attachmentFile = '123e4567-e89b-12d3-a456-426614174061.pdf';
+    const expense = await repository.createExpense({
+      ownerId: owner.id,
+      title: 'Water pump repair',
+      amount: 12500,
+      expenseType: 'Road',
+      attachmentName: 'invoice.pdf',
+      attachmentFile,
+      paymentNumber: 'treasury@example',
+    }, ownerSession);
+    await repository.updateExpenseStatus(expense.id, 'Approved', '', admin);
+
+    const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const firstEvidence = preparePaymentEvidence({
+      originalName: 'payment-proof.png',
+      mediaType: 'image/png',
+      dataBase64: Buffer.concat([pngSignature, Buffer.from('first')]).toString('base64'),
+    });
+    const paid = await repository.updateExpenseStatus(expense.id, 'Paid', '', admin, [firstEvidence]);
+    assert.equal(paid.status, 'Paid');
+    assert.equal(paid.paymentEvidenceName, 'payment-proof.png');
+    assert.equal(paid.paymentEvidenceFile, firstEvidence.evidenceFile);
+    assert.equal(paid.attachmentFile, attachmentFile);
+    assert.equal(paid.evidenceFile, attachmentFile);
+    assert.equal(await repository.canAccessExpensePaymentEvidence(firstEvidence.evidenceFile, admin), true);
+    assert.equal(await repository.canAccessExpensePaymentEvidence(firstEvidence.evidenceFile, ownerSession), false);
+    assert.equal((await readPaymentEvidence(firstEvidence.evidenceFile, repository, '')).buffer.toString('ascii', 8), 'first');
+
+    const replacementEvidence = preparePaymentEvidence({
+      originalName: 'replacement-proof.png',
+      mediaType: 'image/png',
+      dataBase64: Buffer.concat([pngSignature, Buffer.from('replacement')]).toString('base64'),
+    });
+    const replaced = await repository.updateExpenseStatus(expense.id, 'Paid', '', admin, [replacementEvidence]);
+    assert.equal(replaced.paymentEvidenceName, 'replacement-proof.png');
+    assert.equal(await repository.readPaymentEvidenceData(firstEvidence.evidenceId), null);
+    assert.equal((await repository.readPaymentEvidenceData(replacementEvidence.evidenceId)).fileName, 'replacement-proof.png');
+
+    const deleted = await repository.deleteExpense(expense.id);
+    assert.deepEqual(deleted.paymentEvidenceFiles, [replacementEvidence.evidenceFile]);
+    assert.equal(await repository.readPaymentEvidenceData(replacementEvidence.evidenceId), null);
+  });
+});
+
 test('persists and authorizes two income evidence files', async () => {
   await withRepository(async (repository) => {
     const owner = await repository.createOwner(ownerInput('Income Evidence Owner', '+15551000051', 'Phase 1', 'A-51'), admin);
@@ -282,7 +330,7 @@ test('deletes an Owner and their linked expenses and maintenance records', async
     await repository.createExpense({ ownerId: owner.id, title: 'Water filter', amount: 800, expenseType: 'EB Work' }, { id: owner.id, app_metadata: { role: 'owner', ownerId: owner.id } });
     await repository.generateQuarterlyMaintenance({ ownerId: owner.id, phase: owner.phase, quarter: 'Q3', financialYear: '2026-27' }, admin);
     const deleted = await repository.deleteOwner(owner.id);
-    assert.deepEqual(deleted, { owner: { id: owner.id, name: owner.name }, deletedExpenses: 1, deletedExpenseFiles: [], deletedMaintenance: 1, deletedEvidenceFiles: [] });
+    assert.deepEqual(deleted, { owner: { id: owner.id, name: owner.name }, deletedExpenses: 1, deletedExpenseFiles: [], deletedExpensePaymentEvidenceFiles: [], deletedMaintenance: 1, deletedEvidenceFiles: [] });
     const remaining = await repository.read();
     assert.equal(remaining.owners.length, 0);
     assert.equal(remaining.expenses.length, 0);
