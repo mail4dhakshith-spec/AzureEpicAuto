@@ -54,17 +54,16 @@ const ADMIN_NAV_GROUPS = [
     ],
   },
   {
-    id: 'maintenance', label: 'Maintenance', icon: WalletCards, count: 'maintenance', items: [
+    id: 'maintenance', label: 'Maintenance Management', icon: WalletCards, count: 'maintenance', items: [
       { id: 'maintenance-collection', label: 'Maintenance Collection', page: 'owners-maintenance', view: 'All', icon: WalletCards },
       { id: 'pending-payments', label: 'Pending Payments', page: 'owners-maintenance', view: 'Pending', count: 'pendingMaintenance', icon: Clock3 },
       { id: 'payment-verification', label: 'Payment Verification', page: 'owners-maintenance', view: 'Pending Approval', count: 'verification', icon: BadgeCheck },
       { id: 'payment-history', label: 'Payment History', page: 'owners-maintenance', view: 'Paid', icon: CheckCircle2 },
       { id: 'send-reminders', label: 'Send Reminders', page: 'owners-maintenance', view: 'Reminders', icon: MessageCircle },
-      { id: 'admin-my-maintenance', label: 'My Maintenance', page: 'my-maintenance', view: 'All', icon: UserRound },
     ],
   },
   {
-    id: 'expenses', label: 'Expenses', icon: FileText, count: 'expenses', items: [
+    id: 'expenses', label: 'Expense Management', icon: FileText, count: 'expenses', items: [
       { id: 'new-expense-request', label: 'New Expense Request', action: 'new-expense', icon: Plus },
       { id: 'expense-requests', label: 'Expense Requests', page: 'expenses', view: 'All requests', icon: FileText },
       { id: 'pending-approvals', label: 'Pending Approvals', page: 'expenses', view: 'Pending', count: 'pendingExpenses', icon: Clock3 },
@@ -91,10 +90,40 @@ const ADMIN_NAV_GROUPS = [
   },
 ];
 const OWNER_NAV_ITEMS = [
-  { id: 'my-maintenance', label: 'My Maintenance', page: 'my-maintenance', view: 'All', icon: WalletCards },
+  { id: 'my-dashboard', label: 'My Dashboard', page: 'my-dashboard', icon: Home },
+  { id: 'my-maintenance', label: 'My Maintenance', page: 'my-maintenance', view: 'All', count: 'ownerPending', icon: WalletCards },
   { id: 'submit-payment', label: 'Submit Payment', page: 'my-maintenance', view: 'Pending', count: 'ownerPending', icon: Plus },
-  { id: 'owner-payment-history', label: 'Payment History', page: 'my-maintenance', view: 'Paid', icon: CheckCircle2 },
+  { id: 'my-payment-history', label: 'My Payment History', page: 'my-maintenance', view: 'Paid', icon: CheckCircle2 },
   { id: 'my-receipts', label: 'My Receipts', page: 'my-maintenance', view: 'Receipts', icon: FileText },
+  { id: 'my-profile', label: 'My Profile', page: 'my-profile', icon: UserRound },
+  { id: 'guided-tour', label: 'Help & Guided Tour', action: 'guided-tour', icon: CircleHelp },
+];
+const PENDING_PAYMENT_TOUR_STEPS = [
+  { title: 'My Maintenance', target: 'nav', description: 'This menu opens your quarterly maintenance records. Select it to view dues, submit payment information, and check payment statuses.' },
+  { title: 'Select a pending quarter', target: 'pending-payment', description: 'Select a quarter marked Pending, or Rejected if you need to resubmit. The row shows the maintenance amount, paid amount, and remaining balance.' },
+  { title: 'Review the amount and payment details', target: 'payment-summary', description: 'Confirm the financial year, quarter, plot number, maintenance amount, and current status before submitting payment information.' },
+  { title: 'Find the screenshot upload option', target: 'payment-upload', description: 'Use this control to attach a receipt or screenshot. Accepted file types and size limits are shown in the form.' },
+  { title: 'Choose your receipt or screenshot', target: 'payment-upload', description: 'Select the payment receipt or screenshot from your device. Treasury will review the evidence.' },
+  { title: 'Enter required payment details', target: 'payment-details', description: 'Enter the payment date, amount paid, and payment method. Transaction reference and remarks are optional.' },
+  { title: 'Submit payment details', target: 'payment-submit', description: 'When the required details and evidence are ready, select Submit Evidence to send them to Treasury for approval.' },
+  { title: 'Awaiting Approval', target: 'payment-status', description: 'After submission, the payment status changes to Pending Approval while Treasury reviews your receipt.' },
+  { title: 'Paid after Treasury verification', target: 'payment-status', description: 'Once Treasury verifies the payment, the status changes to Paid. You can then find the completed payment and receipt in your payment history.' },
+];
+const ADMIN_WORKSPACE_TOUR_STEPS = [
+  { title: 'Workspace switcher', target: 'workspace-switcher', description: 'Use this dropdown to move between Admin Workspace and your personal My Account without signing out.' },
+  { title: 'Choose a workspace', target: 'workspace-options', description: 'Select My Account to see only your personal dashboard, maintenance, payment history, receipts, and profile.' },
+  { title: 'Personal navigation', target: 'account-nav', description: 'These links are for your own account. My Dashboard and My Maintenance show only records linked to your Owner profile.' },
+  { title: 'Quick workspace switch', target: 'workspace-quick-switch', description: 'Use this shortcut at the bottom of the sidebar to return to Admin Workspace.' },
+  { title: 'Administrative navigation', target: 'admin-nav', description: 'Administrative menus are available here. Open a section to access its existing management pages and actions.' },
+  { title: 'Collapse the sidebar', target: 'sidebar-toggle', description: 'Collapse or expand the sidebar on desktop. On mobile, use the menu button to open or close navigation.' },
+  { title: 'Workspace breadcrumb', target: 'workspace-breadcrumb', description: 'The header identifies your selected workspace and current page.' },
+];
+const OWNER_WORKSPACE_TOUR_STEPS = [
+  { title: 'My Account', target: 'workspace-static', description: 'Your account opens in My Account. Administrative menus and workspace switching are available only to authorized Admin accounts.' },
+  { title: 'Personal navigation', target: 'account-nav', description: 'Use these links for your dashboard, maintenance, payment history, receipts, profile, and guided tours.' },
+  { title: 'My Dashboard', target: 'my-dashboard-page', description: 'Your dashboard summarizes only your own maintenance charges, payments, and profile.' },
+  { title: 'Collapse the sidebar', target: 'sidebar-toggle', description: 'Collapse or expand the sidebar on desktop. On mobile, use the menu button to open or close navigation.' },
+  { title: 'Workspace breadcrumb', target: 'workspace-breadcrumb', description: 'The header identifies your current workspace and page.' },
 ];
 
 async function encodeEvidenceFile(file) {
@@ -295,15 +324,22 @@ function App() {
 }
 
 function TreasuryApp({ role, user, onSignOut }) {
+  const workspaceStorageKey = `ssn-treasury-workspace-v1:${user.id}`;
+  const initialWorkspace = role === 'owner' || localStorage.getItem(workspaceStorageKey) === 'my-account' ? 'my-account' : 'admin';
+  const [workspace, setWorkspace] = useState(initialWorkspace);
   const [data, setData] = useState(() => API_URL ? { owners: [], adminAccounts: [], expenses: [], payments: [], maintenance: [] } : readLocal());
-  const [page, setPage] = useState('dashboard');
+  const [page, setPage] = useState(initialWorkspace === 'my-account' ? 'my-dashboard' : 'dashboard');
   const [navigationView, setNavigationView] = useState('All');
-  const [activeNavItem, setActiveNavItem] = useState('dashboard');
+  const [activeNavItem, setActiveNavItem] = useState(initialWorkspace === 'my-account' ? 'my-dashboard' : 'dashboard');
   const [openNavGroups, setOpenNavGroups] = useState(() => new Set());
   const [modal, setModal] = useState('');
   const [selectedMaintenancePhase, setSelectedMaintenancePhase] = useState('');
   const [selectedMaintenanceOwnerId, setSelectedMaintenanceOwnerId] = useState('');
   const [editingMaintenance, setEditingMaintenance] = useState(null);
+  const [pendingPaymentTourStep, setPendingPaymentTourStep] = useState(-1);
+  const [pendingPaymentTourPaymentId, setPendingPaymentTourPaymentId] = useState('');
+  const [workspaceTourStep, setWorkspaceTourStep] = useState(-1);
+  const [guidedTourPickerOpen, setGuidedTourPickerOpen] = useState(false);
   const [selectedEvidence, setSelectedEvidence] = useState([]);
   const [selectedExpenseAttachments, setSelectedExpenseAttachments] = useState([]);
   const [myMaintenancePayments, setMyMaintenancePayments] = useState(() => data.maintenance || []);
@@ -314,6 +350,8 @@ function TreasuryApp({ role, user, onSignOut }) {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [selectedExpense, setSelectedExpense] = useState(null);
   const [editingExpense, setEditingExpense] = useState(null);
@@ -330,10 +368,16 @@ function TreasuryApp({ role, user, onSignOut }) {
   const importRef = useRef(null);
   const evidenceInputRef = useRef(null);
   const profileMenuRef = useRef(null);
+  const workspaceMenuRef = useRef(null);
   const demoMode = !API_URL;
   const driveMode = Boolean(API_URL && DATABASE_GOOGLE_SHEET_URL);
   const displayName = myProfile?.name || user.user_metadata?.full_name || user.user_metadata?.name || user.phone || 'Treasury user';
   const initials = displayName.split(/[\s@+.-]+/).filter(Boolean).map((part) => part[0]).slice(0, 2).join('').toUpperCase();
+  const hasLinkedOwnerProfile = Boolean(myProfile && String(myProfile.id) === String(user.id));
+  const canSwitchWorkspace = role === 'admin' && hasLinkedOwnerProfile;
+  const isMyAccountWorkspace = role === 'owner' || workspace === 'my-account';
+  const workspaceName = isMyAccountWorkspace ? 'My Account' : 'Admin Workspace';
+  const workspaceTourSteps = canSwitchWorkspace ? ADMIN_WORKSPACE_TOUR_STEPS : OWNER_WORKSPACE_TOUR_STEPS;
   const pendingMaintenanceCount = (data.maintenance || []).filter((item) => item.status === 'Pending').length;
   const verificationCount = (data.maintenance || []).filter((item) => item.status === 'Pending Approval').length;
   const ownerPendingCount = myMaintenancePayments.filter((item) => String(item.ownerId) === String(user.id) && ['Pending', 'Rejected'].includes(item.status)).length;
@@ -401,6 +445,30 @@ function TreasuryApp({ role, user, onSignOut }) {
   }, [notice]);
 
   useEffect(() => {
+    if (role !== 'admin' || myProfileLoading || hasLinkedOwnerProfile || workspace !== 'my-account') return;
+    setWorkspace('admin');
+    localStorage.setItem(workspaceStorageKey, 'admin');
+    setPage('dashboard');
+    setActiveNavItem('dashboard');
+  }, [role, myProfileLoading, hasLinkedOwnerProfile, workspace, workspaceStorageKey]);
+
+  useEffect(() => {
+    if (!isMyAccountWorkspace || page !== 'my-maintenance') return;
+    const tourKey = `ssn-treasury-pending-payment-tour-v1:${user.id}`;
+    if (localStorage.getItem(tourKey)) return;
+    localStorage.setItem(tourKey, 'started');
+    setPendingPaymentTourStep(0);
+    setPendingPaymentTourPaymentId('');
+    if (window.matchMedia('(max-width: 900px)').matches) setMobileNav(true);
+  }, [isMyAccountWorkspace, page, user.id]);
+
+  useEffect(() => {
+    if (isMyAccountWorkspace && pendingPaymentTourStep === 1 && editingMaintenance) {
+      setPendingPaymentTourStep(2);
+    }
+  }, [isMyAccountWorkspace, pendingPaymentTourStep, editingMaintenance]);
+
+  useEffect(() => {
     if (!profileMenuOpen) return undefined;
     const closeOnOutsideClick = (event) => {
       if (!profileMenuRef.current?.contains(event.target)) setProfileMenuOpen(false);
@@ -416,6 +484,22 @@ function TreasuryApp({ role, user, onSignOut }) {
     };
   }, [profileMenuOpen]);
 
+  useEffect(() => {
+    if (!workspaceMenuOpen) return undefined;
+    const closeOnOutsideClick = (event) => {
+      if (!workspaceMenuRef.current?.contains(event.target)) setWorkspaceMenuOpen(false);
+    };
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setWorkspaceMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [workspaceMenuOpen]);
+
   const pendingCount = data.expenses.filter((item) => item.status === 'Pending').length;
   const filteredExpenses = useMemo(() => data.expenses.filter((expense) => {
     const text = `${expense.id} ${expense.expenseType} ${expense.expenseTypeDetails || ''} ${expense.paymentNumber || ''} ${expense.title} ${expense.description} ${expense.comment} ${expense.owner} ${expense.requestedBy} ${expense.approvedBy} ${expense.financialYear || ''}`.toLowerCase();
@@ -427,25 +511,73 @@ function TreasuryApp({ role, user, onSignOut }) {
 
   const notify = (message) => setNotice(message);
 
+  function selectWorkspace(target) {
+    if (target === 'my-account' && role === 'admin' && !hasLinkedOwnerProfile) {
+      notify('My Account is available only when this Admin account has a linked Owner profile.');
+      return;
+    }
+    if (target === 'admin' && role !== 'admin') {
+      notify('This account does not have access to the Admin Workspace.');
+      return;
+    }
+    if (workspaceTourStep === 1) setWorkspaceTourStep(target === 'my-account' ? 2 : 4);
+    if (workspaceTourStep === 3 && target === 'admin') setWorkspaceTourStep(4);
+    setWorkspace(target);
+    if (role === 'admin') localStorage.setItem(workspaceStorageKey, target);
+    setPage(target === 'admin' ? 'dashboard' : 'my-dashboard');
+    setNavigationView('All');
+    setActiveNavItem(target === 'admin' ? 'dashboard' : 'my-dashboard');
+    setOpenNavGroups(new Set());
+    setWorkspaceMenuOpen(false);
+    setMobileNav(false);
+    setProfileMenuOpen(false);
+    setPendingPaymentTourStep(-1);
+    setModal('');
+    setEditingMaintenance(null);
+    setSelectedEvidence([]);
+    setEditingOwner(null);
+    setEditingExpense(null);
+    setSelectedOwner(null);
+    setSelectedExpense(null);
+  }
+
   function navigateToPage(target) {
+    const personalRoutes = ['my-dashboard', 'my-maintenance', 'my-payment-history', 'my-receipts', 'my-profile'];
+    const adminRoutes = ['dashboard', 'owners', 'expenses', 'income', 'owners-maintenance', 'payments', 'quarterly', 'reports'];
+    const isPersonalRoute = personalRoutes.includes(target);
+    if (role === 'owner' && !isPersonalRoute) {
+      notify('This page is available only in the Admin Workspace.');
+      return;
+    }
+    if (role === 'admin' && isPersonalRoute && !canSwitchWorkspace) {
+      notify('My Account is available only when this Admin account has a linked Owner profile.');
+      return;
+    }
+    if (role === 'admin' && isPersonalRoute && !isMyAccountWorkspace) selectWorkspace('my-account');
+    if (role === 'admin' && adminRoutes.includes(target) && isMyAccountWorkspace) {
+      notify('Switch to Admin Workspace to open this page.');
+      return;
+    }
     const defaultItems = {
       dashboard: 'dashboard',
       owners: 'owner-directory',
       expenses: 'expense-requests',
-      income: role === 'admin' ? 'income-records-admin' : 'income-records',
-      'my-maintenance': role === 'admin' ? 'admin-my-maintenance' : 'my-maintenance',
+      income: 'income-records-admin',
+      'my-dashboard': 'my-dashboard',
+      'my-maintenance': 'my-maintenance',
       'owners-maintenance': 'maintenance-collection',
       quarterly: 'financial-year',
-      reports: role === 'admin' ? 'income-expenses' : 'community-financial-summary',
+      reports: 'income-expenses',
       'my-profile': 'my-profile',
     };
-    setPage(target);
-    setNavigationView('All');
+    const targetPage = ['my-payment-history', 'my-receipts'].includes(target) ? 'my-maintenance' : target;
+    setPage(targetPage);
+    setNavigationView(target === 'my-payment-history' ? 'Paid' : target === 'my-receipts' ? 'Receipts' : 'All');
     const activeItem = defaultItems[target] || target;
     setActiveNavItem(activeItem);
-    if (role === 'admin') {
+    if (role === 'admin' && !isMyAccountWorkspace) {
       const activeGroup = ADMIN_NAV_GROUPS.find((group) => group.items.some((item) => item.id === activeItem));
-      if (activeGroup) setOpenNavGroups((current) => new Set([...current, activeGroup.id]));
+      if (activeGroup) setOpenNavGroups(new Set([activeGroup.id]));
     }
     setMobileNav(false);
     setProfileMenuOpen(false);
@@ -454,6 +586,22 @@ function TreasuryApp({ role, user, onSignOut }) {
   function navigateToMenuItem(item) {
     setMobileNav(false);
     setProfileMenuOpen(false);
+    setWorkspaceMenuOpen(false);
+    const activeWorkspaceItems = isMyAccountWorkspace
+      ? OWNER_NAV_ITEMS
+      : [DASHBOARD_NAV_ITEM, ...ADMIN_NAV_GROUPS.flatMap((group) => group.items)];
+    if (!activeWorkspaceItems.some((navItem) => navItem.id === item.id)) {
+      notify('This menu is not available in the selected workspace.');
+      return;
+    }
+    if (item.action === 'guided-tour') {
+      setWorkspaceMenuOpen(false);
+      setGuidedTourPickerOpen(true);
+      setWorkspaceTourStep(-1);
+      setPendingPaymentTourStep(-1);
+      setActiveNavItem(item.id);
+      return;
+    }
     if (item.action === 'add-owner') {
       setPage('owners');
       setActiveNavItem(item.id);
@@ -480,12 +628,94 @@ function TreasuryApp({ role, user, onSignOut }) {
     setActiveNavItem(item.id);
   }
 
+  function launchWorkspaceTour() {
+    setGuidedTourPickerOpen(false);
+    setPendingPaymentTourStep(-1);
+    setWorkspaceMenuOpen(false);
+    setPage('my-dashboard');
+    setNavigationView('All');
+    setActiveNavItem('my-dashboard');
+    setWorkspaceTourStep(0);
+  }
+
+  function launchPaymentTour() {
+    setGuidedTourPickerOpen(false);
+    setWorkspaceTourStep(-1);
+    setPage('my-maintenance');
+    setNavigationView('All');
+    setActiveNavItem('my-maintenance');
+    setPendingPaymentTourPaymentId('');
+    setPendingPaymentTourStep(0);
+  }
+
+  function toggleWorkspaceMenu() {
+    setWorkspaceMenuOpen((open) => !open);
+    if (workspaceTourStep === 0) setWorkspaceTourStep(1);
+  }
+
+  function navigateWorkspaceTourStep(index) {
+    if (index < 0 || index >= workspaceTourSteps.length) {
+      setWorkspaceMenuOpen(false);
+      setWorkspaceTourStep(-1);
+      return;
+    }
+    if (canSwitchWorkspace && workspaceTourStep === 0 && index === 1) {
+      setWorkspaceMenuOpen(true);
+      setWorkspaceTourStep(1);
+      return;
+    }
+    if (canSwitchWorkspace && workspaceTourStep === 1 && index === 2) {
+      selectWorkspace('my-account');
+      setWorkspaceTourStep(2);
+      return;
+    }
+    if (canSwitchWorkspace && workspaceTourStep === 2 && index === 1) {
+      selectWorkspace('admin');
+      setWorkspaceMenuOpen(true);
+      setWorkspaceTourStep(1);
+      return;
+    }
+    if (canSwitchWorkspace && workspaceTourStep === 3 && index === 4) {
+      selectWorkspace('admin');
+      setWorkspaceTourStep(4);
+      return;
+    }
+    if (canSwitchWorkspace && workspaceTourStep === 4 && index === 3) {
+      selectWorkspace('my-account');
+      setWorkspaceTourStep(3);
+      return;
+    }
+    if (workspaceTourStep === 1 && index === 0) setWorkspaceMenuOpen(false);
+    setWorkspaceTourStep(index);
+  }
+
+  function navigatePendingPaymentTourStep(index) {
+    if (index < 0 || index >= PENDING_PAYMENT_TOUR_STEPS.length) {
+      setPendingPaymentTourStep(-1);
+      return;
+    }
+    if (pendingPaymentTourStep === 6 && index === 7 && editingMaintenance) return;
+    if (index === 2 && !editingMaintenance) {
+      const pendingPayment = myMaintenancePayments.find((payment) => String(payment.ownerId) === String(user.id) && ['Pending', 'Rejected'].includes(payment.status));
+      if (!pendingPayment) {
+        notify('There are no pending maintenance quarters available to submit.');
+        return;
+      }
+      openMaintenanceEditor(pendingPayment);
+    }
+    if (index !== 0) setMobileNav(false);
+    else if (window.matchMedia('(max-width: 900px)').matches) setMobileNav(true);
+    if (index === 1 && editingMaintenance) {
+      setEditingMaintenance(null);
+      setSelectedEvidence([]);
+    }
+    setPendingPaymentTourStep(index);
+  }
+
   function toggleNavGroup(groupId) {
+    if (sidebarCollapsed) setSidebarCollapsed(false);
     setOpenNavGroups((current) => {
-      const next = new Set(current);
-      if (next.has(groupId)) next.delete(groupId);
-      else next.add(groupId);
-      return next;
+      return current.has(groupId) ? new Set() : new Set([groupId]);
     });
   }
 
@@ -710,6 +940,7 @@ function TreasuryApp({ role, user, onSignOut }) {
   function openMaintenanceEditor(payment) {
     setSelectedEvidence([]);
     setEditingMaintenance(payment);
+    if (isMyAccountWorkspace && pendingPaymentTourStep === 1) setPendingPaymentTourPaymentId(payment.id);
   }
 
   function changeEvidenceSelection(event) {
@@ -751,6 +982,7 @@ function TreasuryApp({ role, user, onSignOut }) {
       setMyMaintenancePayments((current) => current.map((item) => item.id === result.payment.id ? result.payment : item));
       setEditingMaintenance(null);
       setSelectedEvidence([]);
+      if (isMyAccountWorkspace && pendingPaymentTourStep >= 0) setPendingPaymentTourStep(7);
       notify('Payment evidence submitted for Admin approval.');
     } catch (error) {
       notify(error.message || 'Payment details could not be saved.');
@@ -891,57 +1123,72 @@ function TreasuryApp({ role, user, onSignOut }) {
     DASHBOARD_NAV_ITEM,
     ...ADMIN_NAV_GROUPS.flatMap((group) => group.items),
     ...OWNER_NAV_ITEMS,
-    { id: 'my-profile', label: 'My Profile', page: 'my-profile', icon: UserRound },
   ];
-  const currentTitle = allNavItems.find((item) => item.id === activeNavItem)?.label || 'Dashboard';
+  const currentTitle = allNavItems.find((item) => item.id === activeNavItem)?.label || (isMyAccountWorkspace ? 'My Dashboard' : 'Dashboard');
   const renderNavItem = (item) => {
     const Icon = item.icon;
     const count = item.count ? menuCount(item.count) : 0;
     const isActive = activeNavItem === item.id;
-    return <button key={item.id} type="button" className={`nav-item ${isActive ? 'active' : ''}`} aria-current={isActive ? 'page' : undefined} onClick={() => navigateToMenuItem(item)}>
+    return <button key={item.id} type="button" className={`nav-item ${isActive ? 'active' : ''}`} title={sidebarCollapsed ? item.label : undefined} data-tour-target={item.id === 'my-maintenance' && isMyAccountWorkspace ? 'nav' : undefined} aria-current={isActive ? 'page' : undefined} onClick={() => navigateToMenuItem(item)}>
       <Icon size={17} strokeWidth={1.8} /><span>{item.label}</span>{count > 0 && <span className="nav-count">{count}</span>}
     </button>;
   };
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`}>
         <div className="brand-lockup">
           <div className="brand-mark"><span /><span /><span /><span /></div>
           <div><div className="brand-name">SSN Treasury</div><div className="brand-caption">COMMUNITY OFFICE</div></div>
+          <button className="icon-button sidebar-collapse-toggle" type="button" data-tour-target="sidebar-toggle" aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}>{sidebarCollapsed ? <ChevronRight size={17} /> : <ChevronLeft size={17} />}</button>
           <button className="icon-button sidebar-close" aria-label="Close navigation" onClick={() => setMobileNav(false)}><X size={18} /></button>
         </div>
-        <div className="workspace-switch"><div className="workspace-avatar">S</div><div className="workspace-label"><strong>SSN Community</strong><span>Treasury workspace</span></div><ChevronDown size={15} /></div>
-        <div className="nav-caption">{role === 'admin' ? 'ADMIN / EXECUTIVE' : 'OWNER PORTAL'}</div>
-        <nav className="primary-nav" aria-label="Main navigation">
-          {renderNavItem(DASHBOARD_NAV_ITEM)}
-          {role === 'admin' ? ADMIN_NAV_GROUPS.map((group) => {
+        {canSwitchWorkspace ? <div className="workspace-switcher" ref={workspaceMenuRef}>
+          <button className="workspace-switch" type="button" data-tour-target="workspace-switcher" aria-label="Select workspace" aria-haspopup="menu" aria-expanded={workspaceMenuOpen} title={sidebarCollapsed ? workspaceName : undefined} onClick={toggleWorkspaceMenu}>
+            <span className="workspace-avatar">{isMyAccountWorkspace ? <UserRound size={16} /> : <LayoutDashboard size={16} />}</span>
+            <span className="workspace-label"><strong>{workspaceName}</strong><span>Workspace</span></span><ChevronDown size={15} />
+          </button>
+          {workspaceMenuOpen && <div className="workspace-menu" data-tour-target="workspace-options" role="menu" aria-label="Choose workspace">
+            <button type="button" role="menuitemradio" aria-checked={workspace === 'admin'} onClick={() => selectWorkspace('admin')}><LayoutDashboard size={16} /><span><strong>Admin Workspace</strong><small>Community administration</small></span>{workspace === 'admin' && <Check size={15} />}</button>
+            <button type="button" role="menuitemradio" aria-checked={workspace === 'my-account'} onClick={() => selectWorkspace('my-account')}><UserRound size={16} /><span><strong>My Account</strong><small>Personal maintenance and profile</small></span>{workspace === 'my-account' && <Check size={15} />}</button>
+          </div>}
+        </div> : <div className="workspace-switch workspace-static" data-tour-target="workspace-static" title={sidebarCollapsed ? workspaceName : undefined}>
+          <span className="workspace-avatar">{isMyAccountWorkspace ? <UserRound size={16} /> : <LayoutDashboard size={16} />}</span>
+          <span className="workspace-label"><strong>{workspaceName}</strong><span>{role === 'owner' ? 'Personal workspace' : 'Workspace'}</span></span>
+        </div>}
+        <div className="nav-caption">{workspaceName.toUpperCase()}</div>
+        <nav className="primary-nav" data-tour-target={isMyAccountWorkspace ? 'account-nav' : 'admin-nav'} aria-label="Main navigation">
+          {!isMyAccountWorkspace && renderNavItem(DASHBOARD_NAV_ITEM)}
+          {!isMyAccountWorkspace && ADMIN_NAV_GROUPS.map((group) => {
             const Icon = group.icon;
             const isOpen = openNavGroups.has(group.id);
             const isActive = group.items.some((item) => item.id === activeNavItem);
             const count = group.count ? menuCount(group.count) : 0;
             return <div className="nav-group" key={group.id}>
-              <button type="button" className={`nav-item nav-group-toggle ${isActive ? 'active' : ''}`} aria-expanded={isOpen} onClick={() => toggleNavGroup(group.id)}>
+              <button type="button" className={`nav-item nav-group-toggle ${isActive ? 'active' : ''}`} title={sidebarCollapsed ? group.label : undefined} aria-expanded={isOpen} onClick={() => toggleNavGroup(group.id)}>
                 <Icon size={18} strokeWidth={1.8} /><span>{group.label}</span>{count > 0 && <span className="nav-count">{count}</span>}<ChevronDown className="nav-group-chevron" size={15} />
               </button>
               {isOpen && <div className="nav-submenu" role="group" aria-label={`${group.label} menu`}>
                 {group.items.map(renderNavItem)}
               </div>}
             </div>;
-          }) : OWNER_NAV_ITEMS.map(renderNavItem)}
-          {role === 'admin' && <button className="nav-item" type="button" onClick={() => { window.open(DATABASE_GOOGLE_SHEET_URL, '_blank', 'noopener,noreferrer'); setMobileNav(false); }}><FileSpreadsheet size={18} strokeWidth={1.8} /><span>Google Sheets</span></button>}
+          })}
+          {isMyAccountWorkspace && OWNER_NAV_ITEMS.map(renderNavItem)}
         </nav>
         <div className="sidebar-bottom">
-          <div className="fy-side-card"><div className="fy-side-top"><span>FINANCIAL YEAR</span><span className="live-dot" /></div><strong>FY {selectedFinancialYear}</strong><div className="fy-progress"><span /></div><div className="fy-side-foot"><span>Apr 01, {selectedFinancialYear.slice(0, 4)}</span><span>Mar 31, {Number(selectedFinancialYear.slice(0, 4)) + 1}</span></div></div>
-          <button className="nav-item settings-link" onClick={() => notify(driveMode ? 'Google Sheets workbook connected' : 'Excel workbook connected') }><Settings2 size={18} strokeWidth={1.8} /><span>Workbook</span></button>
+          {!isMyAccountWorkspace && <div className="fy-side-card"><div className="fy-side-top"><span>FINANCIAL YEAR</span><span className="live-dot" /></div><strong>FY {selectedFinancialYear}</strong><div className="fy-progress"><span /></div><div className="fy-side-foot"><span>Apr 01, {selectedFinancialYear.slice(0, 4)}</span><span>Mar 31, {Number(selectedFinancialYear.slice(0, 4)) + 1}</span></div></div>}
+          {!isMyAccountWorkspace && <button className="nav-item workbook-link" type="button" title={sidebarCollapsed ? 'Workbook' : undefined} onClick={() => { window.open(DATABASE_GOOGLE_SHEET_URL, '_blank', 'noopener,noreferrer'); setMobileNav(false); }}><FileSpreadsheet size={18} strokeWidth={1.8} /><span>Workbook</span></button>}
+          {canSwitchWorkspace && <button className="workspace-quick-switch" type="button" data-tour-target="workspace-quick-switch" title={sidebarCollapsed ? (isMyAccountWorkspace ? 'Switch to Admin Workspace' : 'Switch to My Account') : undefined} onClick={() => selectWorkspace(isMyAccountWorkspace ? 'admin' : 'my-account')}>
+            {isMyAccountWorkspace ? <LayoutDashboard size={17} /> : <UserRound size={17} />}<span>Switch to {isMyAccountWorkspace ? 'Admin Workspace' : 'My Account'}</span><ChevronRight size={14} />
+          </button>}
         </div>
       </aside>
       {mobileNav && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
 
       <main className="main-area">
         <header className="topbar">
-          <div className="topbar-left"><button className="icon-button menu-button" aria-label="Open navigation" onClick={() => setMobileNav(true)}><Menu size={19} /></button><div className="breadcrumb">Treasury <ChevronRight size={14} /> <span>{currentTitle}</span></div></div>
-          <div className="topbar-right"><div className="connection-state"><span className={`connection-dot ${demoMode ? 'demo-dot' : ''}`} />{demoMode ? 'Demo workspace' : 'Google Sheets connected'}</div>{role === 'admin' && <button className="icon-button notification-button" aria-label="Open expense requests" onClick={() => navigateToPage('expenses')}><Bell size={18} />{pendingCount > 0 && <i />}</button>}<div className="profile-menu-wrap" ref={profileMenuRef}>
+          <div className="topbar-left"><button className="icon-button menu-button" type="button" data-tour-target="sidebar-toggle" aria-label="Open navigation" onClick={() => setMobileNav(true)}><Menu size={19} /></button><div className="breadcrumb" data-tour-target="workspace-breadcrumb"><span>{workspaceName}</span><ChevronRight size={14} /> <span>{currentTitle}</span></div></div>
+          <div className="topbar-right"><div className="connection-state"><span className={`connection-dot ${demoMode ? 'demo-dot' : ''}`} />{demoMode ? 'Demo workspace' : 'Google Sheets connected'}</div>{role === 'admin' && !isMyAccountWorkspace && <button className="icon-button notification-button" aria-label="Open expense requests" onClick={() => navigateToPage('expenses')}><Bell size={18} />{pendingCount > 0 && <i />}</button>}<div className="profile-menu-wrap" ref={profileMenuRef}>
             <button type="button" className="profile-menu-trigger" aria-label="Open profile menu" aria-haspopup="menu" aria-expanded={profileMenuOpen} onClick={() => setProfileMenuOpen((open) => !open)}><span className="topbar-avatar">{initials}</span><span className="profile-menu-name">{displayName}</span><ChevronDown size={15} /></button>
             {profileMenuOpen && <div className="profile-menu" role="menu" aria-label="Profile menu">
               <div className="profile-menu-heading"><strong>{displayName}</strong><span>{role === 'admin' ? 'Administrator' : 'Owner account'}</span></div>
@@ -952,19 +1199,18 @@ function TreasuryApp({ role, user, onSignOut }) {
         </header>
 
         <div className="page-content">
-          {page === 'dashboard' && <Dashboard data={data} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} role={role} />}
-          {page === 'income' && <IncomePage role={role} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} />}
-          {page === 'expenses' && role === 'admin' && <ExpensesPage initialFilter={navigationView === 'All' ? 'All requests' : navigationView} expenses={filteredExpenses} query={query} setQuery={setQuery} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onNew={() => openExpenseEditor()} onSelect={setSelectedExpense} canDelete onDelete={deleteExpense} />}
-          {page === 'payments' && (role === 'admin'
-            ? <OwnersMaintenancePage initialStatusFilter="All" payments={(data.maintenance || []).filter((item) => recordMatchesFinancialYear(item, selectedFinancialYear))} owners={data.owners || []} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onUpdateStatus={updateMaintenanceStatus} onEditPayment={openMaintenanceEditor} onDelete={deleteMaintenance} busy={busy} currentOwnerId={user.id} />
-            : <MyMaintenancePage initialView="All" payments={myMaintenancePayments.filter((item) => String(item.ownerId) === String(user.id))} loading={myMaintenanceLoading} onEditPayment={openMaintenanceEditor} />)}
-          {page === 'my-maintenance' && <MyMaintenancePage initialView={navigationView} payments={myMaintenancePayments.filter((item) => String(item.ownerId) === String(user.id))} loading={myMaintenanceLoading} onEditPayment={openMaintenanceEditor} />}
-          {page === 'owners-maintenance' && role === 'admin' && <OwnersMaintenancePage initialStatusFilter={navigationView} payments={(data.maintenance || []).filter((item) => recordMatchesFinancialYear(item, selectedFinancialYear))} owners={data.owners || []} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onUpdateStatus={updateMaintenanceStatus} onEditPayment={openMaintenanceEditor} onDelete={deleteMaintenance} busy={busy} currentOwnerId={user.id} />}
+          {page === 'dashboard' && role === 'admin' && !isMyAccountWorkspace && <Dashboard data={data} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} role={role} />}
+          {page === 'my-dashboard' && isMyAccountWorkspace && <MyDashboard profile={myProfile} payments={myMaintenancePayments.filter((item) => String(item.ownerId) === String(user.id))} loading={myMaintenanceLoading} onNavigate={navigateToPage} displayName={displayName} />}
+          {page === 'income' && role === 'admin' && !isMyAccountWorkspace && <IncomePage role={role} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} />}
+          {page === 'expenses' && role === 'admin' && !isMyAccountWorkspace && <ExpensesPage initialFilter={navigationView === 'All' ? 'All requests' : navigationView} expenses={filteredExpenses} query={query} setQuery={setQuery} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onNew={() => openExpenseEditor()} onSelect={setSelectedExpense} canDelete onDelete={deleteExpense} />}
+          {page === 'payments' && role === 'admin' && !isMyAccountWorkspace && <OwnersMaintenancePage initialStatusFilter="All" payments={(data.maintenance || []).filter((item) => recordMatchesFinancialYear(item, selectedFinancialYear))} owners={data.owners || []} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onUpdateStatus={updateMaintenanceStatus} onEditPayment={openMaintenanceEditor} onDelete={deleteMaintenance} busy={busy} currentOwnerId={user.id} />}
+          {page === 'my-maintenance' && isMyAccountWorkspace && <MyMaintenancePage initialView={navigationView} payments={myMaintenancePayments.filter((item) => String(item.ownerId) === String(user.id))} loading={myMaintenanceLoading} onEditPayment={openMaintenanceEditor} tourPaymentId={pendingPaymentTourPaymentId} />}
+          {page === 'owners-maintenance' && role === 'admin' && !isMyAccountWorkspace && <OwnersMaintenancePage initialStatusFilter={navigationView} payments={(data.maintenance || []).filter((item) => recordMatchesFinancialYear(item, selectedFinancialYear))} owners={data.owners || []} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onUpdateStatus={updateMaintenanceStatus} onEditPayment={openMaintenanceEditor} onDelete={deleteMaintenance} busy={busy} currentOwnerId={user.id} />}
 
-          {page === 'quarterly' && role === 'admin' && <QuarterlyManagementPage owners={data.owners || []} financialYears={data.financialYears || []} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onSave={saveFinancialYear} onGenerate={generateQuarterlyMaintenanceBulk} busy={busy} />}
-          {page === 'owners' && <OwnersPage owners={filteredOwners} query={query} setQuery={setQuery} canManage={role === 'admin'} onNew={() => { setEditingOwner(null); setModal('owner'); }} onImport={() => importRef.current?.click()} onView={setSelectedOwner} onDelete={deleteOwner} />}
-          {page === 'my-profile' && <MyProfilePage profile={myProfile} loading={myProfileLoading} loadError={myProfileError} profileSaving={profileSaving} passwordSaving={passwordSaving} canChangePassword={Boolean(API_URL)} onSaveProfile={saveMyProfile} onChangePassword={changeMyPassword} />}
-          {page === 'reports' && <ReportsPage data={{ ...data, maintenance: (data.maintenance || []).filter((item) => String(item.financialYear || '').trim() === selectedFinancialYear) }} quarter={quarter} setQuarter={setQuarter} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onExport={exportReport} role={role} />}
+          {page === 'quarterly' && role === 'admin' && !isMyAccountWorkspace && <QuarterlyManagementPage owners={data.owners || []} financialYears={data.financialYears || []} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onSave={saveFinancialYear} onGenerate={generateQuarterlyMaintenanceBulk} busy={busy} />}
+          {page === 'owners' && role === 'admin' && !isMyAccountWorkspace && <OwnersPage owners={filteredOwners} query={query} setQuery={setQuery} canManage onNew={() => { setEditingOwner(null); setModal('owner'); }} onImport={() => importRef.current?.click()} onView={setSelectedOwner} onDelete={deleteOwner} />}
+          {page === 'my-profile' && isMyAccountWorkspace && <MyProfilePage profile={myProfile} loading={myProfileLoading} loadError={myProfileError} profileSaving={profileSaving} passwordSaving={passwordSaving} canChangePassword={Boolean(API_URL)} onSaveProfile={saveMyProfile} onChangePassword={changeMyPassword} />}
+          {page === 'reports' && role === 'admin' && !isMyAccountWorkspace && <ReportsPage data={{ ...data, maintenance: (data.maintenance || []).filter((item) => String(item.financialYear || '').trim() === selectedFinancialYear) }} quarter={quarter} setQuarter={setQuarter} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onExport={exportReport} role={role} />}
         </div>
       </main>
 
@@ -1005,8 +1251,8 @@ function TreasuryApp({ role, user, onSignOut }) {
           <div className="form-footer"><span><ShieldCheck size={15} /> Password is saved directly in the Excel database</span><button className="button button-primary" disabled={busy}><Plus size={16} /> {editingOwner ? 'Save changes' : 'Add owner'}</button></div>
         </form>}
       </Modal>}
-      {editingMaintenance && <Modal title={role === 'admin' ? 'Edit maintenance payment' : 'Submit maintenance payment'} onClose={() => { setEditingMaintenance(null); setSelectedEvidence([]); }}>
-        <div className="maintenance-detail-panel">
+      {editingMaintenance && <Modal title={!isMyAccountWorkspace ? 'Edit maintenance payment' : 'Submit maintenance payment'} onClose={() => { setEditingMaintenance(null); setSelectedEvidence([]); }}>
+        <div className="maintenance-detail-panel" data-tour-target="payment-summary">
           <div className="detail-grid">
             <span>Financial year</span><strong>{editingMaintenance.financialYear || 'Unassigned'}</strong>
             <span>Quarter</span><strong>{editingMaintenance.quarter}</strong>
@@ -1018,7 +1264,7 @@ function TreasuryApp({ role, user, onSignOut }) {
             <strong>Previous evidence</strong>
             {[{ filename: editingMaintenance.evidenceFile, name: editingMaintenance.evidenceName }, { filename: editingMaintenance.evidenceFile2, name: editingMaintenance.evidenceName2 }].filter((file) => file.filename).map((file) => <EvidencePreview key={file.filename} filename={file.filename} name={file.name} />)}
           </div>}
-          {role === 'admin' && editingMaintenance.status !== 'Paid'
+          {!isMyAccountWorkspace && editingMaintenance.status !== 'Paid'
             ? <form className="record-form maintenance-submission-form" onSubmit={submitAdminMaintenanceDetails}>
               <p className="form-intro">Update this payment record. Saving these details will mark the payment as Paid.</p>
               <div className="form-grid">
@@ -1033,20 +1279,22 @@ function TreasuryApp({ role, user, onSignOut }) {
               <div className="evidence-hint">Up to 2 files. JPG, PNG, or WebP up to 4 MB each; PDF up to 10 MB each. Selecting new evidence replaces saved evidence. Paid amount must cover the full maintenance amount.</div>
               <div className="form-footer"><span><ShieldCheck size={15} /> Saved to the maintenance record</span><button className="button button-primary" disabled={busy}><Check size={15} /> Save &amp; mark Paid</button></div>
             </form>
-            : role === 'owner' && ['Pending', 'Rejected'].includes(editingMaintenance.status)
+            : isMyAccountWorkspace && ['Pending', 'Rejected'].includes(editingMaintenance.status)
             ? <form className="record-form maintenance-submission-form" onSubmit={submitMaintenanceDetails}>
               <p className="form-intro">{editingMaintenance.status === 'Rejected' ? 'Update your payment details and attach evidence to resubmit.' : 'Enter your payment details and attach evidence for Admin review.'}</p>
-              <div className="form-grid">
-                <label>Payment date<input name="paymentDate" type="date" defaultValue={editingMaintenance.paymentDate || new Date().toISOString().slice(0, 10)} required /></label>
-                <label>Paid amount ({CURRENCY})<input name="paidAmount" type="number" min="0.01" step="0.01" max={Number(editingMaintenance.paymentAmount ?? editingMaintenance.amount)} defaultValue={Number(editingMaintenance.paymentAmount ?? editingMaintenance.amount)} required /></label>
+              <div data-tour-target="payment-details">
+                <div className="form-grid">
+                  <label>Payment date<input name="paymentDate" type="date" defaultValue={editingMaintenance.paymentDate || new Date().toISOString().slice(0, 10)} required /></label>
+                  <label>Paid amount ({CURRENCY})<input name="paidAmount" type="number" min="0.01" step="0.01" max={Number(editingMaintenance.paymentAmount ?? editingMaintenance.amount)} defaultValue={Number(editingMaintenance.paymentAmount ?? editingMaintenance.amount)} required /></label>
+                </div>
+                <label>Payment method<select name="paymentMethod" defaultValue={editingMaintenance.paymentMethod || ''} required><option value="" disabled>Select method</option><option>UPI</option><option>Bank transfer</option><option>Cash</option><option>Other</option></select></label>
               </div>
-              <label>Payment method<select name="paymentMethod" defaultValue={editingMaintenance.paymentMethod || ''} required><option value="" disabled>Select method</option><option>UPI</option><option>Bank transfer</option><option>Cash</option><option>Other</option></select></label>
               <label>Transaction reference<input name="reference" maxLength="120" defaultValue={editingMaintenance.reference || ''} placeholder="Optional reference number" /></label>
               <label>Remarks<textarea name="remarks" rows="2" maxLength="500" defaultValue={editingMaintenance.remarks || ''} placeholder="Optional note for Admin" /></label>
-              <label>Payment evidence<input ref={evidenceInputRef} name="evidence" type="file" multiple accept=".jpg,.jpeg,.png,.pdf,.webp,image/jpeg,image/png,application/pdf,image/webp" required onChange={changeEvidenceSelection} /></label>
+              <label data-tour-target="payment-upload">Payment evidence<input ref={evidenceInputRef} name="evidence" type="file" multiple accept=".jpg,.jpeg,.png,.pdf,.webp,image/jpeg,image/png,application/pdf,image/webp" required onChange={changeEvidenceSelection} /></label>
               {selectedEvidence.map((file, index) => <EvidenceFilePreview key={`${file.name}-${file.lastModified}`} file={file} onRemove={() => removeEvidenceSelection(index)} />)}
               <div className="evidence-hint">Up to 2 files. JPG, PNG, or WebP up to 4 MB each; PDF up to 10 MB each. Paid amount must cover the full maintenance amount.</div>
-              <div className="form-footer"><span><ShieldCheck size={15} /> Evidence is private to you and Admin</span><button className="button button-primary" disabled={busy}><Paperclip size={15} /> Submit Evidence</button></div>
+              <div className="form-footer"><span><ShieldCheck size={15} /> Evidence is private to you and Admin</span><button data-tour-target="payment-submit" className="button button-primary" disabled={busy}><Paperclip size={15} /> Submit Evidence</button></div>
             </form>
             : <p className={`maintenance-review-note ${editingMaintenance.status === 'Pending Approval' ? 'waiting' : ''}`}>
               {editingMaintenance.status === 'Pending Approval'
@@ -1057,6 +1305,41 @@ function TreasuryApp({ role, user, onSignOut }) {
       </Modal>}
       {selectedOwner && <Modal title="Owner details" onClose={() => setSelectedOwner(null)}><OwnerDetail owner={selectedOwner} maintenance={(data.maintenance || []).filter((payment) => payment.ownerId === selectedOwner.id)} viewOnly={role === 'owner'} onEdit={() => { setEditingOwner(selectedOwner); setSelectedOwner(null); setModal('owner'); }} onDelete={deleteOwner} /></Modal>}
       {selectedExpense && <Modal title="Expense request" onClose={() => setSelectedExpense(null)}><ExpenseDetail expense={selectedExpense} canReview={role === 'admin'} onEdit={() => { setSelectedExpense(null); openExpenseEditor(selectedExpense); }} onUpdate={updateExpenseStatus} onPay={role === 'admin' ? (evidenceFiles) => updateExpenseStatus(selectedExpense, 'Paid', evidenceFiles) : null} onDelete={deleteExpense} busy={busy} /></Modal>}
+      {guidedTourPickerOpen && <div className="guided-tour-picker-backdrop">
+        <section className="guided-tour-picker" role="dialog" aria-modal="true" aria-labelledby="guided-tour-picker-title">
+          <button type="button" className="icon-button guided-tour-picker-close" aria-label="Close tour selection" onClick={() => setGuidedTourPickerOpen(false)}><X size={18} /></button>
+          <div className="eyebrow">HELP & GUIDED TOUR</div>
+          <h2 id="guided-tour-picker-title">What would you like to explore?</h2>
+          <p>Choose a step-by-step guide. You can skip or finish at any time.</p>
+          <button type="button" className="guided-tour-choice" onClick={launchWorkspaceTour}>
+            <LayoutDashboard size={19} /><span><strong>Workspace navigation</strong><small>Explore My Account, Admin Workspace, and quick switching.</small></span><ChevronRight size={17} />
+          </button>
+          <button type="button" className="guided-tour-choice" onClick={launchPaymentTour}>
+            <Paperclip size={19} /><span><strong>My Maintenance payment</strong><small>Learn how to submit a payment screenshot and follow its status.</small></span><ChevronRight size={17} />
+          </button>
+        </section>
+      </div>}
+      {workspaceTourStep >= 0 && <GuidedTour
+        step={workspaceTourStep}
+        steps={workspaceTourSteps}
+        label="WORKSPACE GUIDE"
+        onStep={navigateWorkspaceTourStep}
+        onClose={() => { setWorkspaceMenuOpen(false); setWorkspaceTourStep(-1); }}
+        onFinish={() => { setWorkspaceMenuOpen(false); setWorkspaceTourStep(-1); }}
+      />}
+      {pendingPaymentTourStep >= 0 && isMyAccountWorkspace && <GuidedTour
+        step={pendingPaymentTourStep}
+        steps={PENDING_PAYMENT_TOUR_STEPS}
+        label="PAYMENT GUIDE"
+        onStep={navigatePendingPaymentTourStep}
+        paymentId={pendingPaymentTourPaymentId}
+        canAdvance={!(pendingPaymentTourStep === 6 && editingMaintenance)}
+        onClose={() => setPendingPaymentTourStep(-1)}
+        onFinish={() => {
+          localStorage.setItem(`ssn-treasury-pending-payment-tour-v1:${user.id}`, 'finished');
+          setPendingPaymentTourStep(-1);
+        }}
+      />}
     </div>
   );
 }
@@ -1188,6 +1471,37 @@ function MyProfilePage({ profile, loading, loadError, profileSaving, passwordSav
 
 function PageHeading({ eyebrow, title, description, actions }) {
   return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div><div className="heading-actions">{actions}</div></div>;
+}
+
+function MyDashboard({ profile, payments, loading, onNavigate, displayName }) {
+  const totalCharges = payments.reduce((total, payment) => total + Number(payment.paymentAmount ?? payment.amount ?? 0), 0);
+  const paidAmount = payments.reduce((total, payment) => total + maintenancePaidAmount(payment), 0);
+  const pendingAmount = payments.reduce((total, payment) => total + maintenanceBalance(payment), 0);
+  const awaitingCount = payments.filter((payment) => payment.status === 'Pending Approval').length;
+  const recentPayments = [...payments].sort((a, b) => String(b.financialYear || '').localeCompare(String(a.financialYear || '')) || String(b.createdDate || '').localeCompare(String(a.createdDate || ''))).slice(0, 5);
+
+  return <>
+    <PageHeading eyebrow="MY ACCOUNT" title={`Welcome, ${displayName.split(/[\s@+.-]+/)[0]}`} description="Your personal maintenance and payment overview." actions={<><button type="button" className="button button-quiet" onClick={() => onNavigate('my-maintenance')}>My Maintenance</button><button type="button" className="button button-primary" onClick={() => onNavigate('my-payment-history')}>Payment History</button></>} />
+    <div className="my-dashboard-metrics" data-tour-target="my-dashboard-page">
+      <div><span>Total maintenance</span><strong>{money(totalCharges)}</strong><small>{payments.length} quarter record{payments.length === 1 ? '' : 's'}</small></div>
+      <div><span>Paid</span><strong>{money(paidAmount)}</strong><small>{payments.filter(isMaintenanceCollected).length} paid or confirmed</small></div>
+      <div><span>Pending balance</span><strong>{money(pendingAmount)}</strong><small>{awaitingCount} awaiting approval</small></div>
+    </div>
+    <section className="panel my-dashboard-profile">
+      <div><span>MY OWNER PROFILE</span><strong>{profile?.name || displayName}</strong></div>
+      <div><span>PHASE</span><strong>{profile?.phase || '—'}</strong></div>
+      <div><span>PLOT</span><strong>{profile?.plotNumber || '—'}</strong></div>
+      <button type="button" className="text-button" onClick={() => onNavigate('my-profile')}>View profile <ChevronRight size={14} /></button>
+    </section>
+    <section className="panel my-dashboard-payments">
+      <div className="panel-heading"><div><h2>Recent maintenance</h2><p>Only your own quarterly payment records are shown.</p></div><button type="button" className="text-button" onClick={() => onNavigate('my-maintenance')}>View all <ChevronRight size={14} /></button></div>
+      {loading ? <div className="empty-state">Loading your maintenance records...</div> : recentPayments.length === 0
+        ? <div className="empty-state">No maintenance records are available for your account.</div>
+        : <div className="table-wrap"><table className="data-table"><thead><tr><th>FINANCIAL YEAR</th><th>QUARTER</th><th>MAINTENANCE</th><th>PAID</th><th>STATUS</th></tr></thead><tbody>
+          {recentPayments.map((payment) => <tr key={payment.id}><td>{payment.financialYear || 'Unassigned'}</td><td><span className="quarter-badge">{payment.quarter}</span></td><td className="amount-cell">{money(payment.paymentAmount ?? payment.amount)}</td><td className="amount-cell">{money(maintenancePaidAmount(payment))}</td><td><StatusPill status={payment.status} /></td></tr>)}
+        </tbody></table></div>}
+    </section>
+  </>;
 }
 
 function Dashboard({ data, selectedFinancialYear, setSelectedFinancialYear, role }) {
@@ -1684,7 +1998,93 @@ function maintenanceBalance(payment) {
   return Math.max(0, amount - maintenancePaidAmount(payment));
 }
 
-function MyMaintenancePage({ payments, loading, onEditPayment, initialView = 'All' }) {
+function GuidedTour({ step, steps, onStep, onClose, onFinish, paymentId, label = 'GUIDED TOUR', canAdvance = true }) {
+  const [targetRect, setTargetRect] = useState(null);
+  const currentStep = steps[step];
+
+  useEffect(() => {
+    if (!currentStep) return undefined;
+    let frame = 0;
+    const findTarget = () => {
+      const candidates = Array.from(document.querySelectorAll(`[data-tour-target="${currentStep.target}"]`));
+      return candidates.find((element) => element.getClientRects().length > 0
+        && (!paymentId || element.dataset.tourPaymentId === String(paymentId))) || null;
+    };
+    const measure = () => {
+      const element = findTarget();
+      if (!element) {
+        setTargetRect(null);
+        return;
+      }
+      const bounds = element.getBoundingClientRect();
+      setTargetRect({ top: bounds.top, right: bounds.right, bottom: bounds.bottom, left: bounds.left, width: bounds.width, height: bounds.height });
+    };
+
+    const target = findTarget();
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    frame = window.requestAnimationFrame(measure);
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  }, [currentStep, paymentId]);
+
+  if (!currentStep) return null;
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
+  const width = Math.min(390, viewportWidth - 28);
+  const bounds = targetRect || {
+    top: viewportHeight * 0.4,
+    right: viewportWidth / 2,
+    bottom: viewportHeight * 0.4,
+    left: viewportWidth / 2,
+    width: 0,
+    height: 0,
+  };
+  const padded = {
+    top: Math.max(6, bounds.top - 8),
+    right: Math.min(viewportWidth - 6, bounds.right + 8),
+    bottom: Math.min(viewportHeight - 6, bounds.bottom + 8),
+    left: Math.max(6, bounds.left - 8),
+  };
+  padded.right = Math.max(padded.left + 12, padded.right);
+  padded.bottom = Math.max(padded.top + 12, padded.bottom);
+  const cardLeft = bounds.right + width + 20 <= viewportWidth
+    ? bounds.right + 16
+    : Math.max(14, Math.min(viewportWidth - width - 14, bounds.left));
+  const belowTop = padded.bottom + 16;
+  const cardTop = belowTop + 220 <= viewportHeight
+    ? belowTop
+    : Math.max(12, Math.min(viewportHeight - 220, padded.top - 236));
+  const dimmer = { background: 'rgba(17, 26, 22, .58)' };
+
+  return <>
+    <div className="guided-tour-dimmer" style={{ ...dimmer, top: 0, left: 0, right: 0, height: padded.top }} />
+    <div className="guided-tour-dimmer" style={{ ...dimmer, top: padded.top, left: 0, width: padded.left, height: padded.bottom - padded.top }} />
+    <div className="guided-tour-dimmer" style={{ ...dimmer, top: padded.top, left: padded.right, right: 0, height: padded.bottom - padded.top }} />
+    <div className="guided-tour-dimmer" style={{ ...dimmer, top: padded.bottom, left: 0, right: 0, bottom: 0 }} />
+    <div className="guided-tour-spotlight" style={{ top: padded.top, left: padded.left, width: padded.right - padded.left, height: padded.bottom - padded.top }} />
+    <section className="guided-tour-card" role="dialog" aria-modal="false" aria-labelledby="guided-tour-title" aria-live="polite" style={{ top: cardTop, left: cardLeft, width }}>
+      <div className="guided-tour-progress"><span>{label}</span><strong>STEP {step + 1} OF {steps.length}</strong></div>
+      <h2 id="guided-tour-title">{currentStep.title}</h2>
+      <p>{currentStep.description}</p>
+      <div className="guided-tour-actions">
+        <button type="button" className="button button-quiet guided-tour-skip" onClick={onClose}>Skip</button>
+        <div>
+          <button type="button" className="button button-quiet" onClick={() => onStep(step - 1)} disabled={step === 0}>Previous</button>
+          {step === steps.length - 1
+            ? <button type="button" className="button button-primary" onClick={onFinish}>Finish</button>
+            : <button type="button" className="button button-primary" onClick={() => onStep(step + 1)} disabled={!canAdvance}>Next</button>}
+        </div>
+      </div>
+    </section>
+  </>;
+}
+
+function MyMaintenancePage({ payments, loading, onEditPayment, tourPaymentId = '', initialView = 'All' }) {
   const currentFinancialYear = financialYear();
   const [financialYearFilter, setFinancialYearFilter] = useState(currentFinancialYear);
   const [quarterFilter, setQuarterFilter] = useState('All quarters');
@@ -1725,7 +2125,7 @@ function MyMaintenancePage({ payments, loading, onEditPayment, initialView = 'Al
       <tbody>{visible.map((payment) => {
         const editable = Boolean(onEditPayment) && ['Pending', 'Rejected'].includes(payment.status);
         const openPayment = () => { if (editable) onEditPayment(payment); };
-        return <tr key={payment.id} className={editable ? 'maintenance-editable-row' : ''} tabIndex={editable ? 0 : undefined} aria-label={editable ? `Submit evidence for ${payment.quarter} maintenance payment` : undefined} onClick={openPayment} onKeyDown={(event) => {
+        return <tr key={payment.id} className={editable ? 'maintenance-editable-row' : ''} data-tour-target={editable ? 'pending-payment' : undefined} data-tour-payment-id={editable ? payment.id : undefined} tabIndex={editable ? 0 : undefined} aria-label={editable ? `Submit evidence for ${payment.quarter} maintenance payment` : undefined} onClick={openPayment} onKeyDown={(event) => {
           if (editable && (event.key === 'Enter' || event.key === ' ')) {
             event.preventDefault();
             openPayment();
@@ -1737,7 +2137,7 @@ function MyMaintenancePage({ payments, loading, onEditPayment, initialView = 'Al
           <td className="amount-cell">{money(isMaintenanceCollected(payment) ? payment.paidAmount ?? payment.paymentAmount ?? payment.amount : 0)}</td>
           <td className="amount-cell">{money(maintenanceBalance(payment))}</td>
           {receiptsOnly && <td><div className="attachment-list">{[{ filename: payment.evidenceFile, name: payment.evidenceName }, { filename: payment.evidenceFile2, name: payment.evidenceName2 }].filter((file) => file.filename).map((file) => <EvidencePreview key={file.filename} filename={file.filename} name={file.name} />)}</div>{!payment.evidenceFile && !payment.evidenceFile2 ? '—' : null}</td>}
-          <td><StatusPill status={payment.status} /></td>
+          <td data-tour-target={String(payment.id) === String(tourPaymentId) ? 'payment-status' : undefined} data-tour-payment-id={String(payment.id) === String(tourPaymentId) ? payment.id : undefined}><StatusPill status={payment.status} /></td>
           <td>{shortDate(payment.paymentDate)}</td>
         </tr>;
       })}</tbody>

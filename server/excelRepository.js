@@ -446,36 +446,38 @@ export class ExcelTreasuryRepository {
 
   async getData(user, selectedFinancialYear = '') {
     const data = await this.read();
-    const memberOwners = data.owners;
+    const ownerRecords = data.owners;
     const filteredMaintenance = data.maintenance.filter((item) => maintenanceMatchesFinancialYear(item, selectedFinancialYear));
     const filteredExpenses = selectedFinancialYear
       ? data.expenses.filter((item) => String(item.financialYear || '').trim() === selectedFinancialYear || (!item.financialYear && financialYearFromDate(item.createdDate || item.submittedAt) === selectedFinancialYear))
       : data.expenses;
-    const memberData = { ...data, owners: memberOwners, maintenance: filteredMaintenance, expenses: filteredExpenses };
-    const overview = this.toOverviewData(memberData);
-    if (selectedFinancialYear) {
-      overview.openingBalance = 0;
-      overview.approvedIncome = (data.income || []).filter((item) => item.status === 'Approved' && item.financialYear === selectedFinancialYear).reduce((sum, item) => sum + Number(item.amount), 0);
-      const previousStart = Number(selectedFinancialYear.slice(0, 4)) - 1;
-      const previousFY = `${previousStart}-${String(previousStart + 1).slice(-2)}`;
-      const previousMaintenance = data.maintenance.filter((item) => (item.financialYear || '').trim() === previousFY && item.status === 'Paid').reduce((sum, item) => sum + Number(item.paymentAmount), 0);
-      overview.previousClosingBalance = (data.income || []).filter((item) => item.status === 'Approved' && item.financialYear === previousFY).reduce((sum, item) => sum + Number(item.amount), 0)
-        + previousMaintenance
-        - data.expenses.filter((item) => item.financialYear === previousFY && item.status === 'Paid').reduce((sum, item) => sum + Number(item.amount), 0);
-      overview.openingBalance = overview.previousClosingBalance;
-    }
+    const memberData = { ...data, owners: ownerRecords, maintenance: filteredMaintenance, expenses: filteredExpenses };
     if (user.app_metadata.role === 'admin') {
-      return { ...this.toClientData(memberData), adminAccounts: [], ownerCount: memberOwners.length, financialYears: data.financialYears || [], overview };
+      const overview = this.toOverviewData(memberData);
+      if (selectedFinancialYear) {
+        overview.openingBalance = 0;
+        overview.approvedIncome = (data.income || []).filter((item) => item.status === 'Approved' && item.financialYear === selectedFinancialYear).reduce((sum, item) => sum + Number(item.amount), 0);
+        const previousStart = Number(selectedFinancialYear.slice(0, 4)) - 1;
+        const previousFY = `${previousStart}-${String(previousStart + 1).slice(-2)}`;
+        const previousMaintenance = data.maintenance.filter((item) => (item.financialYear || '').trim() === previousFY && item.status === 'Paid').reduce((sum, item) => sum + Number(item.paymentAmount), 0);
+        overview.previousClosingBalance = (data.income || []).filter((item) => item.status === 'Approved' && item.financialYear === previousFY).reduce((sum, item) => sum + Number(item.amount), 0)
+          + previousMaintenance
+          - data.expenses.filter((item) => item.financialYear === previousFY && item.status === 'Paid').reduce((sum, item) => sum + Number(item.amount), 0);
+        overview.openingBalance = overview.previousClosingBalance;
+      }
+      return { ...this.toClientData(memberData), adminAccounts: [], ownerCount: ownerRecords.length, financialYears: data.financialYears || [], overview };
     }
     const ownerId = String(user.app_metadata.ownerId || '');
-    const ownRecord = memberOwners.find((owner) => String(owner.ownerId) === ownerId);
+    const ownRecord = ownerRecords.find((owner) => String(owner.ownerId) === ownerId);
     if (!ownRecord) throw new Error('No Owner Details row is linked to this account.');
     const maintenance = data.maintenance.filter((item) => String(item.ownerId) === ownerId && maintenanceMatchesFinancialYear(item, selectedFinancialYear));
-    const clientData = this.toClientData({ owners: memberOwners, expenses: [], maintenance });
+    const ownerData = { owners: [ownRecord], expenses: [], maintenance };
+    const clientData = this.toClientData(ownerData);
     return {
       ...clientData,
-      overview,
+      overview: this.toOverviewData(ownerData),
       financialYears: (data.financialYears || []).map(({ financialYear, quarterlyAmount }) => ({ financialYear, quarterlyAmount })),
+      ownerCount: 1,
       owners: clientData.owners.map(({ id, name, phase, plotNumber, plotType }) => ({ id, name, phase, plotNumber, plotType })),
     };
   }
