@@ -1,6 +1,6 @@
 import { access, mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { hashPassword, verifyPassword } from './auth.js';
+import { validatePassword, verifyPassword } from './auth.js';
 import { isExpenseAttachmentFilename } from './expenseAttachments.js';
 import { EXCEL_EVIDENCE_CHUNK_CHARS, isEvidenceReference, isExcelEvidenceReference } from './paymentEvidence.js';
 import readExcelFile from 'read-excel-file/node';
@@ -131,7 +131,8 @@ function actorName(user) {
 
 function storeOwnerPassword(password) {
   if (!password) throw new Error('Set a password for this Owner.');
-  return hashPassword(password);
+  validatePassword(password);
+  return password;
 }
 
 function authenticatedOwnerId(user) {
@@ -596,7 +597,7 @@ export class ExcelTreasuryRepository {
       if (!await verifyPassword(currentPassword, owner.password)) throw new Error('Current password is incorrect.');
       if (newPassword !== confirmPassword) throw new Error('New password and confirmation do not match.');
       if (await verifyPassword(newPassword, owner.password)) throw new Error('New password must be different from the current password.');
-      owner.password = hashPassword(newPassword);
+      owner.password = storeOwnerPassword(newPassword);
       return { passwordUpdated: true };
     });
   }

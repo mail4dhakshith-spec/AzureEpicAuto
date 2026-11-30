@@ -1168,7 +1168,7 @@ function MyProfilePage({ profile, loading, loadError, profileSaving, passwordSav
             </div>
             {!canChangePassword && <p className="profile-feedback">Connect to the API server to change your password.</p>}
             {passwordFeedback && <p className={`profile-feedback ${passwordFeedback.type}`} role={passwordFeedback.type === 'error' ? 'alert' : 'status'}>{passwordFeedback.message}</p>}
-            <div className="profile-password-actions"><span>Passwords are securely hashed.</span><button className="button button-primary" type="submit" disabled={!canChangePassword || passwordSaving}><KeyRound size={15} />{passwordSaving ? 'Updating…' : 'Update Password'}</button></div>
+            <div className="profile-password-actions"><span>Passwords are stored as plain text in the workbook.</span><button className="button button-primary" type="submit" disabled={!canChangePassword || passwordSaving}><KeyRound size={15} />{passwordSaving ? 'Updating…' : 'Update Password'}</button></div>
           </form>
         </div>}
   </>;

@@ -54,6 +54,7 @@ test('validates duplicate owners and serializes concurrent inserts', async () =>
     assert.equal(new Set(allOwners.owners.map((owner) => owner.ownerId)).size, 3);
     assert.equal(first.createdBy, 'Treasury Admin');
     assert.equal('password' in first, false);
+    assert.equal(allOwners.owners[0].password, 'Test-owner-password-1!');
     assert.equal(await verifyPassword('Test-owner-password-1!', allOwners.owners[0].password), true);
     assert.equal(allOwners.owners[0].moveInDate, '2026-11-21');
     assert.equal((await repository.findAccountByMobileNumber('+1 555 100 0001'))?.ownerId, first.id);
@@ -149,7 +150,7 @@ test('allows an owner or admin to change only their own password after current-p
       confirmPassword: newPassword,
     }, ownerSession);
     const storedOwner = (await repository.read()).owners.find((item) => item.ownerId === owner.id);
-    assert.match(storedOwner.password, /^scrypt\$/);
+    assert.equal(storedOwner.password, newPassword);
     assert.equal(await verifyPassword(originalPassword, storedOwner.password), false);
     assert.equal(await verifyPassword(newPassword, storedOwner.password), true);
 
@@ -160,6 +161,7 @@ test('allows an owner or admin to change only their own password after current-p
       confirmPassword: adminPassword,
     }, adminSession);
     const storedAdmin = (await repository.read()).owners.find((item) => item.ownerId === adminOwner.id);
+    assert.equal(storedAdmin.password, adminPassword);
     assert.equal(await verifyPassword(adminPassword, storedAdmin.password), true);
     await assert.rejects(repository.changeMyPassword({
       currentPassword: originalPassword,
