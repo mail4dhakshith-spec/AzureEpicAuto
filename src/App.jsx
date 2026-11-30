@@ -95,8 +95,6 @@ const OWNER_NAV_ITEMS = [
   { id: 'submit-payment', label: 'Submit Payment', page: 'my-maintenance', view: 'Pending', count: 'ownerPending', icon: Plus },
   { id: 'owner-payment-history', label: 'Payment History', page: 'my-maintenance', view: 'Paid', icon: CheckCircle2 },
   { id: 'my-receipts', label: 'My Receipts', page: 'my-maintenance', view: 'Receipts', icon: FileText },
-  { id: 'community-financial-summary', label: 'Community Financial Summary', page: 'reports', view: 'All quarters', icon: CalendarDays },
-  { id: 'income-records', label: 'Income Records', page: 'income', icon: WalletCards },
 ];
 
 async function encodeEvidenceFile(file) {
@@ -931,7 +929,7 @@ function TreasuryApp({ role, user, onSignOut }) {
               </div>}
             </div>;
           }) : OWNER_NAV_ITEMS.map(renderNavItem)}
-          <button className="nav-item" type="button" onClick={() => { window.open(DATABASE_GOOGLE_SHEET_URL, '_blank', 'noopener,noreferrer'); setMobileNav(false); }}><FileSpreadsheet size={18} strokeWidth={1.8} /><span>Google Sheets</span></button>
+          {role === 'admin' && <button className="nav-item" type="button" onClick={() => { window.open(DATABASE_GOOGLE_SHEET_URL, '_blank', 'noopener,noreferrer'); setMobileNav(false); }}><FileSpreadsheet size={18} strokeWidth={1.8} /><span>Google Sheets</span></button>}
         </nav>
         <div className="sidebar-bottom">
           <div className="fy-side-card"><div className="fy-side-top"><span>FINANCIAL YEAR</span><span className="live-dot" /></div><strong>FY {selectedFinancialYear}</strong><div className="fy-progress"><span /></div><div className="fy-side-foot"><span>Apr 01, {selectedFinancialYear.slice(0, 4)}</span><span>Mar 31, {Number(selectedFinancialYear.slice(0, 4)) + 1}</span></div></div>
