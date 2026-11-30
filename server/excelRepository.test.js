@@ -858,8 +858,37 @@ test('preserves the existing PlotType column during sign-in reads and owner upda
     const updatedAccount = await repository.findAccountByMobileNumber('+15551000011');
     assert.equal(updatedAccount.name, 'Updated Plot Type Owner');
     assert.equal(updatedAccount.plotType, 'Villa');
+    await repository.updateOwner(updatedAccount.ownerId, {
+      username: updatedAccount.username,
+      name: updatedAccount.name,
+      mobileNumber: updatedAccount.mobileNumber,
+      email: updatedAccount.email,
+      phase: updatedAccount.phase,
+      plotNumber: updatedAccount.plotNumber,
+      address: updatedAccount.address,
+      secondaryMobileNumber: updatedAccount.secondaryMobileNumber,
+      secondaryEmail: updatedAccount.secondaryEmail,
+      moveInDate: updatedAccount.moveInDate,
+      plotType: 'Movedout',
+    });
+    const changedAccount = await repository.findAccountByMobileNumber('+15551000011');
+    assert.equal(changedAccount.plotType, 'Movedout');
+    await assert.rejects(repository.updateOwner(changedAccount.ownerId, {
+      username: changedAccount.username,
+      name: changedAccount.name,
+      mobileNumber: changedAccount.mobileNumber,
+      email: changedAccount.email,
+      phase: changedAccount.phase,
+      plotNumber: changedAccount.plotNumber,
+      address: changedAccount.address,
+      secondaryMobileNumber: changedAccount.secondaryMobileNumber,
+      secondaryEmail: changedAccount.secondaryEmail,
+      moveInDate: changedAccount.moveInDate,
+      plotType: 'Invalid',
+    }), /Choose Movedin, UnderConstruction, or Movedout/);
     const workbook = await readExcelFile(filePath);
     assert.deepEqual(workbook.find((sheet) => sheet.sheet === SHEETS.owners.name).data[0], SHEETS.owners.headers);
+    assert.equal(workbook.find((sheet) => sheet.sheet === SHEETS.owners.name).data[1][SHEETS.owners.fields.indexOf('plotType')], 'Movedout');
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

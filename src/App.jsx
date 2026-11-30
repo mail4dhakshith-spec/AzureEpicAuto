@@ -16,6 +16,7 @@ const CURRENCY = import.meta.env.VITE_CURRENCY || 'INR';
 const DATABASE_GOOGLE_SHEET_URL = import.meta.env.VITE_DATABASE_GOOGLE_SHEET_URL || 'https://docs.google.com/spreadsheets/';
 const QUARTERLY_MAINTENANCE_AMOUNT = 1500;
 const EXPENSE_TYPES = ['Phase 1 Park', 'Phase 2 Park', 'Road', 'Phase 3 Park', 'Mandabam', 'EB Work', 'Security Payment', 'Other'];
+const PLOT_TYPES = ['Movedin', 'UnderConstruction', 'Movedout'];
 const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'];
 const STATUSES = ['Pending', 'Pending Approval', 'Approved', 'Paid'];
 const STORE_KEY = 'ledgerline-treasury-v1';
@@ -611,6 +612,7 @@ function TreasuryApp({ role, user, onSignOut }) {
       username: form.get('username'), password: form.get('password'), name: form.get('name'), mobileNumber: form.get('mobileNumber'), email: form.get('email'),
       phase: form.get('phase'), plotNumber: form.get('plotNumber'), address: form.get('address'),
       secondaryMobileNumber: form.get('secondaryMobileNumber'), secondaryEmail: form.get('secondaryEmail'), moveInDate: form.get('moveInDate'),
+      plotType: form.get('plotType'),
     };
     const updating = Boolean(editingOwner);
     const { password, ...ownerDetails } = owner;
@@ -846,6 +848,7 @@ function TreasuryApp({ role, user, onSignOut }) {
           name: cellText(row, 'Name'), mobileNumber: cellText(row, 'Mobile Number'), email: cellText(row, 'Email'),
           phase: cellText(row, 'Phase'), plotNumber: cellText(row, 'Plot Number'), address: cellText(row, 'Address'),
           secondaryMobileNumber: cellText(row, 'Secondary Mobile Number'), secondaryEmail: cellText(row, 'Secondary Email'), moveInDate: cellText(row, 'Move-In Date'),
+          plotType: cellText(row, 'PlotType') || cellText(row, 'Plot Type'),
         }));
       if (!imported.length) throw new Error('No Owner Details rows were found.');
       const result = await request('importOwners', { owners: imported });
@@ -986,6 +989,7 @@ function TreasuryApp({ role, user, onSignOut }) {
           <label>Full name<input name="name" defaultValue={editingOwner?.name || ''} maxLength="120" required /></label>
           <div className="form-grid"><label>Mobile number<input name="mobileNumber" type="tel" defaultValue={editingOwner?.phone || ''} required /></label><label>Primary email<input name="email" type="email" defaultValue={editingOwner?.email || ''} /></label></div>
           <div className="form-grid"><label>Phase<select name="phase" defaultValue={editingOwner?.phase || 'Phase 1'} required><option>Phase 1</option><option>Phase 2</option><option>Phase 3</option></select></label><label>Plot number<input name="plotNumber" defaultValue={editingOwner?.plotNumber || ''} required /></label></div>
+          <label>Plot type<select name="plotType" defaultValue={editingOwner?.plotType || ''}><option value="">Select plot type</option>{editingOwner?.plotType && !PLOT_TYPES.includes(editingOwner.plotType) && <option value={editingOwner.plotType}>{editingOwner.plotType}</option>}{PLOT_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
           <label>Address<textarea name="address" rows="2" defaultValue={editingOwner?.address || ''} /></label>
           <div className="form-grid"><label>Secondary mobile<input name="secondaryMobileNumber" type="tel" defaultValue={editingOwner?.secondaryPhone || ''} /></label><label>Secondary email<input name="secondaryEmail" type="email" defaultValue={editingOwner?.secondaryEmail || ''} /></label></div>
           <label>Move-In Date<input name="moveInDate" type="date" defaultValue={editingOwner?.moveInDate || ''} required /></label>
@@ -1751,10 +1755,10 @@ function OwnersPage({ owners, query, setQuery, canManage, onNew, onImport, onVie
       <input className="plot-filter" aria-label="Filter owners by plot" placeholder="Plot number" value={plotFilter} onChange={(event) => setPlotFilter(event.target.value)} />
     </ListToolbar>
     <div className="panel listing-panel"><div className="table-wrap"><table className="data-table owner-table">
-      <thead><tr><th>OWNER</th>{canManage && <th>USER NAME</th>}<th>ROLE</th><th>PHASE</th><th>PLOT</th>{canManage && <><th>PRIMARY CONTACT</th><th>SECONDARY CONTACT</th><th>ADDRESS</th></>}<th /></tr></thead>
+      <thead><tr><th>OWNER</th>{canManage && <th>USER NAME</th>}<th>ROLE</th><th>PHASE</th><th>PLOT</th>{canManage && <><th>PLOT TYPE</th><th>PRIMARY CONTACT</th><th>SECONDARY CONTACT</th><th>ADDRESS</th></>}<th /></tr></thead>
       <tbody>{visible.map((owner) => <tr key={owner.id} onClick={() => onView(owner)}>
         <td><span className="owner-cell"><span className="owner-avatar">{owner.name.split(' ').map((part) => part[0]).slice(0, 2).join('')}</span><span className="activity-name"><strong>{owner.name}</strong><small>{owner.id}</small></span></span></td>
-        {canManage && <td className="mono-cell">{owner.username}</td>}<td>{owner.role === 'Admin' ? 'Admin' : 'Member'}</td><td>{owner.phase || '—'}</td><td>{owner.plotNumber || '—'}</td>{canManage && <><td><span className="contact-cell">{owner.phone || '—'}<small>{owner.email || '—'}</small></span></td><td><span className="contact-cell">{owner.secondaryPhone || '—'}<small>{owner.secondaryEmail || '—'}</small></span></td><td>{owner.address || '—'}</td></>}
+        {canManage && <td className="mono-cell">{owner.username}</td>}<td>{owner.role === 'Admin' ? 'Admin' : 'Member'}</td><td>{owner.phase || '—'}</td><td>{owner.plotNumber || '—'}</td>{canManage && <><td>{owner.plotType || '—'}</td><td><span className="contact-cell">{owner.phone || '—'}<small>{owner.email || '—'}</small></span></td><td><span className="contact-cell">{owner.secondaryPhone || '—'}<small>{owner.secondaryEmail || '—'}</small></span></td><td>{owner.address || '—'}</td></>}
         <td>{canManage ? <div className="row-actions"><button className="icon-button row-menu" aria-label={`View ${owner.name}`} title="View owner" onClick={(event) => { event.stopPropagation(); onView(owner); }}><ChevronRight size={18} /></button><button className="icon-button row-delete" type="button" title="Delete owner" aria-label={`Delete ${owner.name}`} onClick={(event) => { event.stopPropagation(); onDelete(owner); }}><Trash2 size={15} /></button></div> : null}</td>
       </tr>)}</tbody>
     </table>{visible.length === 0 && <EmptyState text="No owners match these filters." />}</div><div className="table-footer">Showing {visible.length} owner records <span>IDs are assigned by the Excel API</span></div></div>
@@ -1831,6 +1835,7 @@ function OwnerDetail({ owner, maintenance = [], viewOnly = false, onEdit, onDele
       {!viewOnly && <><span>User name</span><strong>{owner.username || '—'}</strong></>}
       <span>Plot number</span><strong>{owner.plotNumber}</strong>
       {!viewOnly && <>
+      <span>Plot type</span><strong>{owner.plotType || '—'}</strong>
       <span>Mobile</span><strong>{owner.phone || '—'}</strong>
       <span>Email</span><strong>{owner.email || '—'}</strong>
       <span>Secondary mobile</span><strong>{owner.secondaryPhone || '—'}</strong>

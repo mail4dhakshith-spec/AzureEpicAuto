@@ -9,6 +9,7 @@ import writeExcelFile from 'write-excel-file/node';
 export const QUARTERLY_MAINTENANCE_AMOUNT = 1500;
 export const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'];
 export const STATUSES = ['Pending', 'Pending Approval', 'Approved', 'Rejected', 'Paid'];
+export const PLOT_TYPES = ['Movedin', 'UnderConstruction', 'Movedout'];
 export const EXPENSE_TYPES = ['Phase 1 Park', 'Phase 2 Park', 'Road', 'Phase 3 Park', 'Mandabam', 'EB Work', 'Security Payment', 'Other'];
 
 export const SHEETS = {
@@ -526,10 +527,12 @@ export class ExcelTreasuryRepository {
         secondaryMobileNumber: clean(input.secondaryMobileNumber, 24),
         secondaryEmail: clean(input.secondaryEmail, 160),
         moveInDate: clean(input.moveInDate, 10),
+        plotType: clean(input.plotType, 40),
         createdDate: isoDate(),
         createdBy: actorName(user),
         role: 'Member',
       };
+      if (owner.plotType && !PLOT_TYPES.includes(owner.plotType)) throw new Error('Choose Movedin, UnderConstruction, or Movedout as the plot type.');
       this.validateOwner(owner, data.owners);
       data.owners.push(owner);
       return publicOwner(owner);
@@ -553,7 +556,11 @@ export class ExcelTreasuryRepository {
         secondaryMobileNumber: clean(input.secondaryMobileNumber, 24),
         secondaryEmail: clean(input.secondaryEmail, 160),
         moveInDate: clean(input.moveInDate, 10),
+        plotType: input.plotType === undefined ? current.plotType : clean(input.plotType, 40),
       };
+      if (updated.plotType && !PLOT_TYPES.includes(updated.plotType) && updated.plotType !== current.plotType) {
+        throw new Error('Choose Movedin, UnderConstruction, or Movedout as the plot type.');
+      }
       if (input.password) updated.password = storeOwnerPassword(input.password);
       this.validateOwner(updated, data.owners.filter((owner) => owner.ownerId !== current.ownerId));
       data.owners[index] = updated;
@@ -658,6 +665,7 @@ export class ExcelTreasuryRepository {
           secondaryMobileNumber: clean(input.secondaryMobileNumber, 24),
           secondaryEmail: clean(input.secondaryEmail, 160),
           moveInDate: clean(input.moveInDate, 10),
+          plotType: clean(input.plotType, 40),
           createdDate: isoDate(),
           createdBy: actorName(user),
           role: 'Member',
