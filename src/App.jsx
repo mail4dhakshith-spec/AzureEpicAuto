@@ -9,7 +9,7 @@ import {
 import AuthScreen from './auth/AuthScreen.jsx';
 import { getApiUrl } from './apiUrl.js';
 import { buildMaintenanceWhatsAppMessage } from './maintenanceWhatsAppMessage.js';
-import { buildPhaseMaintenanceOverview } from './phaseMaintenanceOverview.js';
+import { buildPhaseMaintenanceOverview, getCurrentFinancialQuarter } from './phaseMaintenanceOverview.js';
 
 const API_URL = getApiUrl(window.location.hostname, import.meta.env.VITE_API_URL);
 const AUTH_STORAGE_KEY = 'ssn-treasury-session-v1';
@@ -117,6 +117,12 @@ const ADMIN_WORKSPACE_TOUR_STEPS = [
   { title: 'Administrative navigation', target: 'admin-nav', description: 'Administrative menus are available here. Open a section to access its existing management pages and actions.' },
   { title: 'Collapse the sidebar', target: 'sidebar-toggle', description: 'Collapse or expand the sidebar on desktop. On mobile, use the menu button to open or close navigation.' },
   { title: 'Workspace breadcrumb', target: 'workspace-breadcrumb', description: 'The header identifies your selected workspace and current page.' },
+];
+const ADMIN_ONLY_WORKSPACE_TOUR_STEPS = [
+  { title: 'Admin Workspace', target: 'workspace-static', description: 'This account has access to the Admin Workspace. Workspace switching is available only when an Admin also has a linked Owner profile.' },
+  { title: 'Administrative navigation', target: 'admin-nav', description: 'Use these menus to manage owners, maintenance, expenses, reports, settings, and the workbook.' },
+  { title: 'Collapse the sidebar', target: 'sidebar-toggle', description: 'Collapse or expand the sidebar on desktop. On mobile, use the menu button to open or close navigation.' },
+  { title: 'Workspace breadcrumb', target: 'workspace-breadcrumb', description: 'The header identifies your current workspace and page.' },
 ];
 const OWNER_WORKSPACE_TOUR_STEPS = [
   { title: 'My Account', target: 'workspace-static', description: 'Your account opens in My Account. Administrative menus and workspace switching are available only to authorized Admin accounts.' },
@@ -325,6 +331,7 @@ function App() {
 
 function TreasuryApp({ role, user, onSignOut }) {
   const workspaceStorageKey = `ssn-treasury-workspace-v1:${user.id}`;
+  const workspaceTourStorageKey = `ssn-treasury-workspace-tour-v1:${user.id}`;
   const initialWorkspace = role === 'owner' || localStorage.getItem(workspaceStorageKey) === 'my-account' ? 'my-account' : 'admin';
   const [workspace, setWorkspace] = useState(initialWorkspace);
   const [data, setData] = useState(() => API_URL ? { owners: [], adminAccounts: [], expenses: [], payments: [], maintenance: [] } : readLocal());
@@ -377,7 +384,9 @@ function TreasuryApp({ role, user, onSignOut }) {
   const canSwitchWorkspace = role === 'admin' && hasLinkedOwnerProfile;
   const isMyAccountWorkspace = role === 'owner' || workspace === 'my-account';
   const workspaceName = isMyAccountWorkspace ? 'My Account' : 'Admin Workspace';
-  const workspaceTourSteps = canSwitchWorkspace ? ADMIN_WORKSPACE_TOUR_STEPS : OWNER_WORKSPACE_TOUR_STEPS;
+  const workspaceTourSteps = role === 'admin'
+    ? canSwitchWorkspace ? ADMIN_WORKSPACE_TOUR_STEPS : ADMIN_ONLY_WORKSPACE_TOUR_STEPS
+    : OWNER_WORKSPACE_TOUR_STEPS;
   const pendingMaintenanceCount = (data.maintenance || []).filter((item) => item.status === 'Pending').length;
   const verificationCount = (data.maintenance || []).filter((item) => item.status === 'Pending Approval').length;
   const ownerPendingCount = myMaintenancePayments.filter((item) => String(item.ownerId) === String(user.id) && ['Pending', 'Rejected'].includes(item.status)).length;
@@ -451,6 +460,14 @@ function TreasuryApp({ role, user, onSignOut }) {
     setPage('dashboard');
     setActiveNavItem('dashboard');
   }, [role, myProfileLoading, hasLinkedOwnerProfile, workspace, workspaceStorageKey]);
+
+  useEffect(() => {
+    if (role !== 'admin' || myProfileLoading || (!canSwitchWorkspace && workspace !== 'admin')) return;
+    if (localStorage.getItem(workspaceTourStorageKey)) return;
+    localStorage.setItem(workspaceTourStorageKey, 'started');
+    setGuidedTourPickerOpen(false);
+    setWorkspaceTourStep(0);
+  }, [role, myProfileLoading, canSwitchWorkspace, workspace, workspaceTourStorageKey]);
 
   useEffect(() => {
     if (!isMyAccountWorkspace || page !== 'my-maintenance') return;
@@ -1506,6 +1523,7 @@ function MyDashboard({ profile, payments, loading, onNavigate, displayName }) {
 
 function Dashboard({ data, selectedFinancialYear, setSelectedFinancialYear, role }) {
   const [details, setDetails] = useState(null);
+  const [summaryQuarter, setSummaryQuarter] = useState(getCurrentFinancialQuarter);
   const overviewData = data.overview || data;
   const maintenance = overviewData.maintenance || data.maintenance || [];
   const annualMaintenance = useMemo(() => maintenance.filter((record) => recordMatchesFinancialYear(record, selectedFinancialYear)), [maintenance, selectedFinancialYear]);
@@ -1558,9 +1576,15 @@ function Dashboard({ data, selectedFinancialYear, setSelectedFinancialYear, role
       </div>
     </section>
     <section className="overall-quarter-section" aria-labelledby="quarterly-summary-heading">
-      <div className="overall-quarter-section-heading"><div><h2 id="quarterly-summary-heading">Quarterly maintenance summary</h2><p>Overall totals and phase breakdowns for all four quarters.</p></div><span>FY {selectedFinancialYear}</span></div>
+      <div className="overall-quarter-section-heading">
+        <div><h2 id="quarterly-summary-heading">Quarterly maintenance summary</h2><p>Overall totals and phase breakdowns for the selected quarter.</p></div>
+        <div className="overall-quarter-controls">
+          <label className="financial-year-control"><span>Quarter</span><select className="select-compact" aria-label="Filter quarterly maintenance summary by quarter" value={summaryQuarter} onChange={(event) => setSummaryQuarter(event.target.value)}>{QUARTERS.map((quarter) => <option key={quarter} value={quarter}>{quarter}</option>)}</select></label>
+          <span>FY {selectedFinancialYear}</span>
+        </div>
+      </div>
       <div className="overall-quarter-grid">
-        {overview.quarters.map((quarter) => {
+        {overview.quarters.filter((quarter) => quarter.quarter === summaryQuarter).map((quarter) => {
           const rows = [{ phase: 'Overall', ...quarter }, ...quarter.phases];
           return <article className="panel overall-quarter-card" key={quarter.quarter}>
             <header className="overall-quarter-heading">

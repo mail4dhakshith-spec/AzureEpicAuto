@@ -38,6 +38,10 @@ function currentQuarterIndex(date) {
   return 3;
 }
 
+export function getCurrentFinancialQuarter(date = new Date()) {
+  return QUARTERS[currentQuarterIndex(date)].quarter;
+}
+
 function isUpcomingQuarter(financialYear, quarter, today) {
   const selectedStart = Number(String(financialYear).slice(0, 4));
   if (!Number.isFinite(selectedStart)) return false;

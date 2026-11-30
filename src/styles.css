@@ -658,8 +658,10 @@ h1, h2, h3, p { margin: 0; }
 .overall-quarter-section-heading { display: flex; align-items: end; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .overall-quarter-section-heading h2 { color: #28372f; font: 700 16px 'Manrope', sans-serif; }
 .overall-quarter-section-heading p { margin-top: 4px; color: #859088; font-size: 10px; }
-.overall-quarter-section-heading > span { color: #6f7a72; font: 10px 'DM Mono', monospace; }
-.overall-quarter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.overall-quarter-controls { display: flex; align-items: flex-end; gap: 12px; }
+.overall-quarter-controls .financial-year-control { width: 130px; }
+.overall-quarter-controls > span { padding-bottom: 9px; color: #6f7a72; font: 10px 'DM Mono', monospace; white-space: nowrap; }
+.overall-quarter-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .overall-quarter-heading-content { display: flex; flex: 1; flex-direction: column; gap: 5px; min-width: 0; }
 .overall-quarter-title-row { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px; }
 .quarterly-residency-note { display: flex; align-items: flex-start; gap: 7px; max-width: 440px; margin: 0; padding: 5px 8px; border: 1px solid #e2edf6; border-radius: 5px; background: #f5f9fd; color: #526a7d; font-size: 9px; line-height: 1.5; }
@@ -718,6 +720,8 @@ h1, h2, h3, p { margin: 0; }
   .overall-owner-phase { align-items: flex-start; flex-direction: column; gap: 5px; padding: 9px; font-size: 9px; }
   .overall-owner-phase strong { font-size: 13px; }
   .overall-quarter-section-heading { align-items: flex-start; flex-direction: column; }
+  .overall-quarter-controls { width: 100%; }
+  .overall-quarter-controls .financial-year-control { width: 100%; max-width: 180px; }
   .overall-quarter-heading { padding: 12px; }
   .overall-owner-dialog-backdrop { align-items: end; padding: 0; }
   .overall-owner-dialog { max-height: 88vh; border-radius: 8px 8px 0 0; padding-bottom: env(safe-area-inset-bottom); }
