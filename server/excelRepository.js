@@ -475,7 +475,8 @@ export class ExcelTreasuryRepository {
     return {
       ...clientData,
       overview,
-      owners: clientData.owners.map(({ id, name, phase, plotNumber }) => ({ id, name, phase, plotNumber })),
+      financialYears: (data.financialYears || []).map(({ financialYear, quarterlyAmount }) => ({ financialYear, quarterlyAmount })),
+      owners: clientData.owners.map(({ id, name, phase, plotNumber, plotType }) => ({ id, name, phase, plotNumber, plotType })),
     };
   }
 

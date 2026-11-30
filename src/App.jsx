@@ -2,13 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowDownLeft, ArrowUpRight, BadgeCheck, Bell, CalendarDays, Check,
   CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleHelp,
-  Clock3, Download, FileSpreadsheet, FileText, Filter, Home, KeyRound, LayoutDashboard,
+  Clock3, Download, FileSpreadsheet, FileText, Filter, Home, Info, KeyRound, LayoutDashboard,
   LogOut, Menu, MessageCircle, MoreHorizontal, Pencil, Plus, Save, Search, Settings2, ShieldCheck,
   Paperclip, Trash2, UserRound, UsersRound, WalletCards, X,
 } from 'lucide-react';
 import AuthScreen from './auth/AuthScreen.jsx';
 import { getApiUrl } from './apiUrl.js';
 import { buildMaintenanceWhatsAppMessage } from './maintenanceWhatsAppMessage.js';
+import { buildPhaseMaintenanceOverview } from './phaseMaintenanceOverview.js';
 
 const API_URL = getApiUrl(window.location.hostname, import.meta.env.VITE_API_URL);
 const AUTH_STORAGE_KEY = 'ssn-treasury-session-v1';
@@ -688,8 +689,17 @@ function TreasuryApp({ role, user, onSignOut }) {
       const result = await request('updateMaintenanceStatus', { ownerId: payment.ownerId, title: payment.title, quarter: payment.quarter, status });
       setData((current) => {
         const updated = result.payment || { ...payment, status };
-        const maintenance = current.maintenance.map((item) => item.id === payment.id ? updated : item);
-        return { ...current, maintenance, payments: maintenance };
+        const matchesPayment = (item) => String(item.ownerId) === String(payment.ownerId)
+          && item.title === payment.title
+          && item.quarter === payment.quarter;
+        const updateRecords = (records = []) => records.map((item) => matchesPayment(item) ? { ...item, ...updated } : item);
+        const maintenance = updateRecords(current.maintenance);
+        const overview = current.overview ? {
+          ...current.overview,
+          maintenance: updateRecords(current.overview.maintenance),
+          payments: updateRecords(current.overview.payments),
+        } : current.overview;
+        return { ...current, maintenance, payments: updateRecords(current.payments), overview };
       });
       notify(`Maintenance payment marked ${status.toLowerCase()}.`);
     } catch (error) {
@@ -944,7 +954,7 @@ function TreasuryApp({ role, user, onSignOut }) {
         </header>
 
         <div className="page-content">
-          {page === 'dashboard' && <Dashboard data={data} income={income} pendingCount={pendingCount} quarter={quarter} setQuarter={setQuarter} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} periodMenu={periodMenu} setPeriodMenu={setPeriodMenu} onNavigate={navigateToPage} onNewExpense={() => openExpenseEditor()} onExport={exportReport} displayName={displayName} role={role} onDelete={deleteActivity} />}
+          {page === 'dashboard' && <Dashboard data={data} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} role={role} />}
           {page === 'income' && <IncomePage role={role} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} />}
           {page === 'expenses' && role === 'admin' && <ExpensesPage initialFilter={navigationView === 'All' ? 'All requests' : navigationView} expenses={filteredExpenses} query={query} setQuery={setQuery} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onNew={() => openExpenseEditor()} onSelect={setSelectedExpense} canDelete onDelete={deleteExpense} />}
           {page === 'payments' && (role === 'admin'
@@ -1182,6 +1192,109 @@ function PageHeading({ eyebrow, title, description, actions }) {
   return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div><div className="heading-actions">{actions}</div></div>;
 }
 
+function Dashboard({ data, selectedFinancialYear, setSelectedFinancialYear, role }) {
+  const [details, setDetails] = useState(null);
+  const overviewData = data.overview || data;
+  const maintenance = overviewData.maintenance || data.maintenance || [];
+  const annualMaintenance = useMemo(() => maintenance.filter((record) => recordMatchesFinancialYear(record, selectedFinancialYear)), [maintenance, selectedFinancialYear]);
+  const configuredAmount = Number((data.financialYears || []).find((item) => item.financialYear === selectedFinancialYear)?.quarterlyAmount);
+  const quarterlyAmount = configuredAmount > 0 ? configuredAmount : QUARTERLY_MAINTENANCE_AMOUNT;
+  const overview = useMemo(() => buildPhaseMaintenanceOverview({
+    owners: data.owners || [],
+    maintenance: annualMaintenance,
+    financialYear: selectedFinancialYear,
+    quarterlyAmount,
+  }), [data.owners, annualMaintenance, selectedFinancialYear, quarterlyAmount]);
+  const totalCollectedAmount = overview.quarters.reduce((total, quarter) => total + quarter.collectedAmount, 0);
+  const maxQuarterCollected = Math.max(1, ...overview.quarters.map((quarter) => quarter.collectedAmount));
+
+  function showOwners(quarter, phase, status, owners) {
+    setDetails({ quarter, phase, status, owners });
+  }
+
+  return <>
+    <div className="overall-dashboard-filter">
+      <FinancialYearSelect label="Financial Year" value={selectedFinancialYear} onChange={setSelectedFinancialYear} />
+      <span>Quarters run from April through March.</span>
+    </div>
+    <section className="panel overall-owners-panel" aria-labelledby="overall-owners-heading">
+      <div className="panel-heading"><div><h2 id="overall-owners-heading">Overall moved-in owners</h2><p>Unique owners with PlotType set to MovedIn; vacant plots are excluded.</p></div><div className="overall-owner-total"><strong>{overview.totalMovedInOwners}</strong><span>Total owners</span></div></div>
+      <div className="overall-owner-phases">{overview.phaseCounts.map((item) => <div className="overall-owner-phase" key={item.phase}><span>{item.phase}</span><strong>{item.count}</strong></div>)}</div>
+    </section>
+    <section className="panel overall-collected-chart-panel" aria-labelledby="overall-collected-chart-heading">
+      <div className="panel-heading overall-collected-chart-heading">
+        <div><h2 id="overall-collected-chart-heading">Maintenance collected by quarter and phase</h2><p>Approved, confirmed, or paid amounts for FY {selectedFinancialYear}.</p></div>
+        <div className="overall-collected-total"><span>Overall collected</span><strong>{money(totalCollectedAmount)}</strong></div>
+      </div>
+      <div className="overall-collected-legend" aria-label="Phase legend">
+        {overview.phaseCounts.map(({ phase }) => <span key={phase}><i className={`collected-phase-${phase.slice(-1)}`} />{phase}</span>)}
+      </div>
+      <div className="overall-collected-quarter-grid">
+        {overview.quarters.map((quarter) => <article className="overall-collected-quarter" key={quarter.quarter}>
+          <div className="overall-collected-quarter-total">{money(quarter.collectedAmount)}</div>
+          <div className="overall-collected-stack" role="img" aria-label={`${quarter.quarter} total collected ${money(quarter.collectedAmount)}`}>
+            {quarter.phases.map((phase) => <div
+              key={phase.phase}
+              className={`overall-collected-segment collected-phase-${phase.phase.slice(-1)}`}
+              style={{ height: `${phase.collectedAmount / maxQuarterCollected * 100}%` }}
+              title={`${phase.phase}: ${money(phase.collectedAmount)}`}
+            />)}
+          </div>
+          <div className="overall-collected-quarter-label"><strong>{quarter.quarter}</strong><span>{quarter.range}</span></div>
+          <dl className="overall-collected-breakdown">{quarter.phases.map((phase) => <div key={phase.phase}><dt>{phase.phase}</dt><dd>{money(phase.collectedAmount)}</dd></div>)}</dl>
+        </article>)}
+      </div>
+    </section>
+    <section className="overall-quarter-section" aria-labelledby="quarterly-summary-heading">
+      <div className="overall-quarter-section-heading"><div><h2 id="quarterly-summary-heading">Quarterly maintenance summary</h2><p>Overall totals and phase breakdowns for all four quarters.</p></div><span>FY {selectedFinancialYear}</span></div>
+      <div className="overall-quarter-grid">
+        {overview.quarters.map((quarter) => {
+          const rows = [{ phase: 'Overall', ...quarter }, ...quarter.phases];
+          return <article className="panel overall-quarter-card" key={quarter.quarter}>
+            <header className="overall-quarter-heading">
+              <div className="overall-quarter-heading-content">
+                <div className="overall-quarter-title-row">
+                  <h3>{quarter.quarter}</h3>
+                  {quarter.quarter === 'Q1' && <p className="quarterly-residency-note"><Info size={15} aria-hidden="true" /><span>Pending owners may include residents who moved in after Q1, during Q2 or Q3.</span></p>}
+                  {quarter.quarter === 'Q2' && <p className="quarterly-residency-note"><Info size={15} aria-hidden="true" /><span>Pending owners may include residents who moved in after Q2, during Q3.</span></p>}
+                </div>
+                <span>{quarter.range}</span>
+              </div>
+              {quarter.isUpcoming && <span className="overall-upcoming-badge">Upcoming</span>}
+            </header>
+            <div className="overall-quarter-table-scroll">
+              <table className="overall-quarter-table">
+                <thead><tr><th>Phase</th><th>Eligible</th><th>Paid</th><th>Pending</th><th>Awaiting approval</th><th>Upcoming</th><th>Expected</th><th>Collected</th><th>Outstanding</th><th>Collection</th></tr></thead>
+                <tbody>{rows.map((row) => <tr key={row.phase} className={row.phase === 'Overall' ? 'overall-total-row' : ''}>
+                  <th scope="row">{row.phase}</th>
+                  <td>{row.eligibleOwnerCount}</td>
+                  <td><button type="button" className="overall-status-count overall-paid-count" aria-label={`Show ${row.paidOwners.length} paid owners for ${quarter.quarter}, ${row.phase}`} onClick={() => showOwners(quarter.quarter, row.phase, 'Paid', row.paidOwners)}>{row.paidOwners.length}</button></td>
+                  <td><button type="button" className="overall-status-count overall-pending-count" aria-label={`Show ${row.pendingOwners.length} pending owners for ${quarter.quarter}, ${row.phase}`} onClick={() => showOwners(quarter.quarter, row.phase, 'Pending', row.pendingOwners)}>{row.pendingOwners.length}</button></td>
+                  <td><span className="overall-awaiting-count">{row.awaitingApprovalOwners.length}</span></td>
+                  <td><span className="overall-upcoming-count">{row.upcomingOwners.length}</span></td>
+                  <td>{money(row.expectedAmount)}</td>
+                  <td>{money(row.collectedAmount)}</td>
+                  <td>{money(row.pendingAmount)}</td>
+                  <td><div className="overall-collection-cell"><span>{Math.round(row.collectionPercent)}%</span><div className="overall-collection-track" role="progressbar" aria-label={`${quarter.quarter} ${row.phase} collection`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(row.collectionPercent)}><i style={{ width: `${row.collectionPercent}%` }} /></div></div></td>
+                </tr>)}</tbody>
+              </table>
+            </div>
+          </article>;
+        })}
+      </div>
+    </section>
+    {details && <div className="overall-owner-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDetails(null); }}>
+      <section className="overall-owner-dialog" role="dialog" aria-modal="true" aria-labelledby="overall-owner-dialog-heading">
+        <header><div><h2 id="overall-owner-dialog-heading">{details.quarter} · {details.phase} · {details.status} owners</h2><p>{details.owners.length} owner{details.owners.length === 1 ? '' : 's'} in FY {selectedFinancialYear}</p></div><button type="button" className="icon-button" aria-label="Close owner details" onClick={() => setDetails(null)}><X size={18} /></button></header>
+        <div className="overall-owner-dialog-table-scroll"><table className="overall-owner-dialog-table"><thead><tr><th>Owner name</th><th>Plot number</th><th>Phase</th>{role === 'admin' && <th>Mobile number</th>}<th>Payment status</th></tr></thead>
+          <tbody>{details.owners.map(({ owner, status }) => <tr key={owner.id}><td>{owner.name}</td><td>{owner.plotNumber}</td><td>{owner.phase}</td>{role === 'admin' && <td>{owner.phone || owner.mobileNumber || owner.mobile || '—'}</td>}<td><span className={`overall-payment-status status-${status.toLowerCase().replace(/\s+/g, '-')}`}>{status}</span></td></tr>)}</tbody></table>
+          {!details.owners.length && <div className="overall-empty-details">No owners in this category.</div>}
+        </div>
+      </section>
+    </div>}
+  </>;
+}
+
 function LegacyDashboard({ data, quarter, setQuarter, periodMenu, setPeriodMenu, onNavigate, onNewExpense, onExport, displayName }) {
   const maintenance = data.maintenance || [];
   const quarterRecords = maintenance.filter((item) => quarter === 'All quarters' || item.quarter === quarter);
@@ -1228,7 +1341,7 @@ function LegacyDashboard({ data, quarter, setQuarter, periodMenu, setPeriodMenu,
   </>;
 }
 
-function Dashboard({ data, income = [], quarter, setQuarter, selectedFinancialYear, setSelectedFinancialYear, periodMenu, setPeriodMenu, onNavigate, onNewExpense, onExport, displayName, role, onDelete }) {
+function LegacyDashboardContent({ data, income = [], quarter, setQuarter, selectedFinancialYear, setSelectedFinancialYear, periodMenu, setPeriodMenu, onNavigate, onNewExpense, onExport, displayName, role, onDelete }) {
   const overviewData = data.overview || data;
   const maintenance = overviewData.maintenance || [];
   const fiscalStart = Number(selectedFinancialYear.slice(0, 4));
@@ -1257,6 +1370,8 @@ function Dashboard({ data, income = [], quarter, setQuarter, selectedFinancialYe
     return yearMaintenance.filter((item) => isMaintenanceCollected(item) && item.createdDate?.startsWith(monthPrefix)).reduce((sum, item) => sum + Number(item.paymentAmount), 0);
   });
   const maxMonth = Math.max(1, ...monthlyTotals);
+  const phaseOverviewMaintenance = maintenance.filter((item) => recordMatchesFinancialYear(item, selectedFinancialYear));
+  const quarterlyAmount = Number((data.financialYears || []).find((item) => item.financialYear === selectedFinancialYear)?.quarterlyAmount) || QUARTERLY_MAINTENANCE_AMOUNT;
   return <>
     <PageHeading eyebrow={new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date()).toUpperCase()} title={`Good morning, ${displayName.split(/[\s@+.-]+/)[0]}`} description="Community treasury overview." actions={<><button className="button button-quiet" onClick={onExport}><Download size={16} /> Export</button><button className="button button-primary" onClick={onNewExpense}><Plus size={16} /> New expense</button></>} />
     <div className="period-row"><div className="period-title"><CalendarDays size={16} /><FinancialYearSelect value={selectedFinancialYear} onChange={setSelectedFinancialYear} /><span className="period-divider">/</span><div className="period-control"><button onClick={() => setPeriodMenu(!periodMenu)}>{quarter}<ChevronDown size={14} /></button>{periodMenu && <div className="period-menu">{['All quarters', ...QUARTERS].map((item) => <button key={item} onClick={() => { setQuarter(item); setPeriodMenu(false); }}>{item}{quarter === item && <Check size={14} />}</button>)}</div>}</div></div><span className="period-note">April {fiscalStart} — March {fiscalStart + 1}</span></div>
@@ -1272,7 +1387,87 @@ function Dashboard({ data, income = [], quarter, setQuarter, selectedFinancialYe
       <div className="panel quarter-panel"><div className="panel-heading"><div><h2>Quarterly snapshot</h2><p>FY {financialYear()} performance</p></div><button className="icon-button panel-more" aria-label="Open maintenance payments" onClick={() => onNavigate(role === 'admin' ? 'owners-maintenance' : 'my-maintenance')}><MoreHorizontal size={19} /></button></div><div className="quarter-summary"><span className="quarter-ring"><span>FY<br /><b>{financialYear().slice(2).replace('-', '–')}</b></span></span><div className="quarter-total"><span>Collected this year</span><strong>{money(yearlyCollected)}</strong><small>Across {yearMaintenance.filter(isMaintenanceCollected).length} records</small></div></div><div className="quarter-list">{QUARTERS.map((item, index) => <div className="quarter-line" key={item}><span className={`quarter-dot q-${index + 1}`} /> <span>{item}</span><span>{['Apr – Jun', 'Jul – Sep', 'Oct – Dec', 'Jan – Mar'][index]}</span><b>{money(quarterlyTotals[index])}</b></div>)}</div></div>
     </section>
     <section className="panel phase-summary-panel"><div className="panel-heading"><div><h2>Phase-wise collection</h2><p>Approved or paid maintenance records by development phase</p></div><span className="phase-summary-total">{money(yearlyCollected)} total</span></div><div className="phase-summary-list">{phaseTotals.map((item) => <div className="phase-summary-row" key={item.phase}><span>{item.phase}</span><div className="phase-track"><i style={{ width: `${item.amount / phaseMax * 100}%` }} /></div><strong>{money(item.amount)}</strong></div>)}</div></section>
+    {role === 'admin' && <PhaseMaintenanceOverview owners={data.owners || []} maintenance={phaseOverviewMaintenance} financialYear={selectedFinancialYear} quarter={quarter} quarterlyAmount={quarterlyAmount} />}
     <section className="panel activity-panel"><div className="panel-heading"><div><h2>Recent activity</h2><p>Latest expense requests and maintenance payments</p></div>{role === 'admin' ? <button className="text-button" onClick={() => onNavigate('expenses')}>View expenses <ChevronRight size={15} /></button> : <button className="text-button" onClick={() => onNavigate(role === 'admin' ? 'owners-maintenance' : 'my-maintenance')}>View maintenance <ChevronRight size={15} /></button>}</div><ActivityTable data={overviewData} onSelect={role === 'admin' ? (item) => onNavigate(item.type === 'Expense' ? 'expenses' : 'owners-maintenance') : undefined} canDelete={role === 'admin'} onDelete={onDelete} /></section>
+  </>;
+}
+
+function PhaseMaintenanceOverview({ owners, maintenance, financialYear, quarter, quarterlyAmount }) {
+  const [phaseFilter, setPhaseFilter] = useState('All phases');
+  const [details, setDetails] = useState(null);
+  const overview = useMemo(() => buildPhaseMaintenanceOverview({ owners, maintenance, quarter, quarterlyAmount }), [owners, maintenance, quarter, quarterlyAmount]);
+  const phases = overview.phases.filter((item) => phaseFilter === 'All phases' || item.phase === phaseFilter);
+  const periodLabel = quarter === 'All quarters' ? 'All quarters' : quarter;
+
+  function showOwners(phase, status, matchingOwners, selectedPeriod = quarter) {
+    setDetails({ phase, status, owners: matchingOwners, quarter: selectedPeriod });
+  }
+
+  return <>
+    <section className="panel phase-maintenance-overview" aria-labelledby="phase-maintenance-heading">
+      <div className="panel-heading phase-maintenance-heading">
+        <div><h2 id="phase-maintenance-heading">Phase-wise Maintenance Overview</h2><p>Moved-in owners and maintenance collection for the selected dashboard period.</p></div>
+        <div className="phase-maintenance-total"><span>Total moved-in owners</span><strong>{overview.totalMovedInOwners}</strong></div>
+      </div>
+      <div className="phase-maintenance-filters">
+        <span className="phase-maintenance-period">FY {financialYear} · {periodLabel}</span>
+        <label><span>Phase</span><select className="select-compact" aria-label="Filter maintenance overview by phase" value={phaseFilter} onChange={(event) => setPhaseFilter(event.target.value)}><option>All phases</option>{overview.phases.map((item) => <option key={item.phase}>{item.phase}</option>)}</select></label>
+      </div>
+      <div className="phase-maintenance-grid">
+        {phases.map((item) => {
+          const collectionPercent = Math.round(item.collectionPercent);
+          return <article className="phase-maintenance-card" key={item.phase}>
+            <div className="phase-maintenance-card-heading"><h3>{item.phase}</h3><span>{item.movedInOwners} moved-in</span></div>
+            <div className="phase-maintenance-counts">
+              <button type="button" className="phase-maintenance-count phase-count-paid" aria-label={`Show ${item.phase} paid owners`} onClick={() => showOwners(item.phase, 'Paid', item.paidOwners)}><span>Paid owners</span><strong>{item.paidOwners.length}</strong></button>
+              <button type="button" className="phase-maintenance-count phase-count-pending" aria-label={`Show ${item.phase} pending owners`} onClick={() => showOwners(item.phase, 'Pending', item.pendingOwners)}><span>Pending owners</span><strong>{item.pendingOwners.length}</strong></button>
+              <button type="button" className="phase-maintenance-count phase-count-approval" aria-label={`Show ${item.phase} owners awaiting approval`} onClick={() => showOwners(item.phase, 'Pending Approval', item.awaitingApprovalOwners)}><span>Awaiting approval</span><strong>{item.awaitingApprovalOwners.length}</strong></button>
+            </div>
+            <div className="phase-maintenance-amounts">
+              <div><span>Expected</span><strong>{money(item.expectedAmount)}</strong></div>
+              <div><span>Collected</span><strong>{money(item.collectedAmount)}</strong></div>
+              <div><span>Outstanding</span><strong>{money(item.outstandingAmount)}</strong></div>
+            </div>
+            <div className="phase-maintenance-progress-label"><span>Collection</span><strong>{collectionPercent}%</strong></div>
+            <div className="phase-maintenance-progress" role="progressbar" aria-label={`${item.phase} maintenance collection`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={collectionPercent}><span style={{ width: `${collectionPercent}%` }} /></div>
+            <div className="phase-quarter-breakdown">
+              <div className="phase-quarter-heading"><span>Quarter-wise detail</span><small>{quarter === 'All quarters' ? 'Q1–Q4' : `Summary: ${quarter}`}</small></div>
+              <div className="phase-quarter-grid">{item.quarters.map((period) => {
+                const periodPercent = Math.round(period.collectionPercent);
+                return <div className={`phase-quarter-card ${quarter === period.quarter ? 'selected-quarter' : ''}`} key={period.quarter}>
+                  <div className="phase-quarter-card-heading"><strong>{period.quarter}</strong><span>{period.movedInOwners} owners</span></div>
+                  <div className="phase-quarter-counts">
+                    <button type="button" className="quarter-count-paid" aria-label={`Show ${item.phase} ${period.quarter} paid owners`} onClick={() => showOwners(item.phase, 'Paid', period.paidOwners, period.quarter)}><span>Paid</span><strong>{period.paidOwners.length}</strong></button>
+                    <button type="button" className="quarter-count-pending" aria-label={`Show ${item.phase} ${period.quarter} pending owners`} onClick={() => showOwners(item.phase, 'Pending', period.pendingOwners, period.quarter)}><span>Pending</span><strong>{period.pendingOwners.length}</strong></button>
+                    <button type="button" className="quarter-count-approval" aria-label={`Show ${item.phase} ${period.quarter} owners awaiting approval`} onClick={() => showOwners(item.phase, 'Pending Approval', period.awaitingApprovalOwners, period.quarter)}><span>Approval</span><strong>{period.awaitingApprovalOwners.length}</strong></button>
+                  </div>
+                  <div className="phase-quarter-amounts"><div><span>Expected</span><strong>{money(period.expectedAmount)}</strong></div><div><span>Collected</span><strong>{money(period.collectedAmount)}</strong></div><div><span>Outstanding</span><strong>{money(period.outstandingAmount)}</strong></div></div>
+                  <div className="phase-quarter-progress" role="progressbar" aria-label={`${item.phase} ${period.quarter} collection`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={periodPercent}><span style={{ width: `${periodPercent}%` }} /></div>
+                </div>;
+              })}</div>
+            </div>
+          </article>;
+        })}
+      </div>
+      <p className="phase-maintenance-note">Counts are unique and mutually exclusive per owner. Awaiting approval takes priority, then collected payments; owners with no payment record count as pending. Quarter-wise owner counts are unique within each quarter.</p>
+    </section>
+    {details && <Modal title={`${details.phase} · ${details.status === 'Pending Approval' ? 'Awaiting approval' : `${details.status} owners`}`} onClose={() => setDetails(null)}>
+      <div className="phase-owner-detail">
+        <p>FY {financialYear} · {details.quarter === 'All quarters' ? 'All quarters' : details.quarter}</p>
+        {details.owners.length === 0 ? <EmptyState text={`No ${details.status.toLowerCase()} owners for this phase and period.`} /> : <div className="table-wrap">
+          <table className="data-table">
+            <thead><tr><th>OWNER</th><th>PLOT</th><th>PHASE</th><th>MOBILE</th><th>PAYMENT STATUS</th></tr></thead>
+            <tbody>{details.owners.map((item) => <tr key={item.owner.id}>
+              <td>{item.owner.name}</td>
+              <td>{item.owner.plotNumber}</td>
+              <td>{item.owner.phase}</td>
+              <td>{item.owner.phone || item.owner.mobileNumber || '—'}</td>
+              <td><div className="phase-owner-statuses">{item.periods.map((period) => <StatusPill key={period.quarter} status={period.status} />)}</div></td>
+            </tr>)}</tbody>
+          </table>
+        </div>}
+      </div>
+    </Modal>}
   </>;
 }
 

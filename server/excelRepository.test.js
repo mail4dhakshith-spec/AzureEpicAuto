@@ -401,6 +401,7 @@ test('generates one ₹1,500 quarterly maintenance record for the selected Owner
   await withRepository(async (repository) => {
     const mia = await repository.createOwner(ownerInput('Mia Park', '+15551000020', 'Phase 1', 'A-20'), admin);
     await repository.createOwner(ownerInput('Noah Ives', '+15551000021', 'Phase 3', 'C-21'), admin);
+    await repository.saveFinancialYear({ financialYear: '2026-27', startDate: '2026-04-01', endDate: '2027-03-31', quarterlyAmount: 1500, status: 'Active' }, admin);
     const request = { ownerId: mia.id, phase: mia.phase, quarter: 'Q2', financialYear: '2026-27' };
     const first = await repository.generateQuarterlyMaintenance(request, admin);
     const duplicate = await repository.generateQuarterlyMaintenance(request, admin);
@@ -432,7 +433,8 @@ test('generates one ₹1,500 quarterly maintenance record for the selected Owner
     assert.equal(adminData.maintenance.length, 2);
     assert.equal(adminData.expenses.length, 1);
     assert.deepEqual(ownerData.owners.map((item) => item.id), [mia.id, noah.ownerId]);
-    assert.equal(ownerData.owners.every((item) => Object.keys(item).sort().join(',') === 'id,name,phase,plotNumber'), true);
+    assert.equal(ownerData.owners.every((item) => Object.keys(item).sort().join(',') === 'id,name,phase,plotNumber,plotType'), true);
+    assert.deepEqual(ownerData.financialYears, [{ financialYear: '2026-27', quarterlyAmount: 1500 }]);
     assert.deepEqual(ownerData.expenses, []);
     assert.equal(ownerData.maintenance.length, 1);
     assert.equal(ownerData.maintenance[0].paymentAmount, QUARTERLY_MAINTENANCE_AMOUNT);
