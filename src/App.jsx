@@ -387,9 +387,16 @@ function TreasuryApp({ role, user, onSignOut }) {
   const workspaceTourSteps = role === 'admin'
     ? canSwitchWorkspace ? ADMIN_WORKSPACE_TOUR_STEPS : ADMIN_ONLY_WORKSPACE_TOUR_STEPS
     : OWNER_WORKSPACE_TOUR_STEPS;
+  const workspaceTourTarget = workspaceTourSteps[workspaceTourStep]?.target;
+  const workspaceTourNeedsSidebar = ['workspace-switcher', 'workspace-options', 'workspace-static', 'admin-nav', 'account-nav', 'workspace-quick-switch'].includes(workspaceTourTarget);
   const pendingMaintenanceCount = (data.maintenance || []).filter((item) => item.status === 'Pending').length;
   const verificationCount = (data.maintenance || []).filter((item) => item.status === 'Pending Approval').length;
   const ownerPendingCount = myMaintenancePayments.filter((item) => String(item.ownerId) === String(user.id) && ['Pending', 'Rejected'].includes(item.status)).length;
+
+  useEffect(() => {
+    if (workspaceTourStep < 0 || !window.matchMedia('(max-width: 820px)').matches) return;
+    setMobileNav(workspaceTourNeedsSidebar);
+  }, [workspaceTourStep, workspaceTourNeedsSidebar]);
 
   useEffect(() => {
     localStorage.setItem('ssn-treasury-financial-year', selectedFinancialYear);
@@ -1339,10 +1346,11 @@ function TreasuryApp({ role, user, onSignOut }) {
       {workspaceTourStep >= 0 && <GuidedTour
         step={workspaceTourStep}
         steps={workspaceTourSteps}
+        mobileNav={mobileNav}
         label="WORKSPACE GUIDE"
         onStep={navigateWorkspaceTourStep}
-        onClose={() => { setWorkspaceMenuOpen(false); setWorkspaceTourStep(-1); }}
-        onFinish={() => { setWorkspaceMenuOpen(false); setWorkspaceTourStep(-1); }}
+        onClose={() => { setWorkspaceMenuOpen(false); setMobileNav(false); setWorkspaceTourStep(-1); }}
+        onFinish={() => { setWorkspaceMenuOpen(false); setMobileNav(false); setWorkspaceTourStep(-1); }}
       />}
       {pendingPaymentTourStep >= 0 && isMyAccountWorkspace && <GuidedTour
         step={pendingPaymentTourStep}
@@ -2022,13 +2030,14 @@ function maintenanceBalance(payment) {
   return Math.max(0, amount - maintenancePaidAmount(payment));
 }
 
-function GuidedTour({ step, steps, onStep, onClose, onFinish, paymentId, label = 'GUIDED TOUR', canAdvance = true }) {
+function GuidedTour({ step, steps, onStep, onClose, onFinish, paymentId, mobileNav, label = 'GUIDED TOUR', canAdvance = true }) {
   const [targetRect, setTargetRect] = useState(null);
   const currentStep = steps[step];
 
   useEffect(() => {
     if (!currentStep) return undefined;
     let frame = 0;
+    let mobileNavMeasure = 0;
     const findTarget = () => {
       const candidates = Array.from(document.querySelectorAll(`[data-tour-target="${currentStep.target}"]`));
       return candidates.find((element) => element.getClientRects().length > 0
@@ -2047,14 +2056,16 @@ function GuidedTour({ step, steps, onStep, onClose, onFinish, paymentId, label =
     const target = findTarget();
     target?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
     frame = window.requestAnimationFrame(measure);
+    if (mobileNav) mobileNavMeasure = window.setTimeout(measure, 240);
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', measure, true);
     return () => {
       window.cancelAnimationFrame(frame);
+      window.clearTimeout(mobileNavMeasure);
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure, true);
     };
-  }, [currentStep, paymentId]);
+  }, [currentStep, paymentId, mobileNav]);
 
   if (!currentStep) return null;
   const viewportWidth = window.innerWidth;
