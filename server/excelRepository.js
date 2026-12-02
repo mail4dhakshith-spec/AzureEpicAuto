@@ -112,6 +112,50 @@ function maintenanceMatchesFinancialYear(record, selectedFinancialYear) {
   return !selectedFinancialYear || maintenanceFinancialYear(record) === selectedFinancialYear;
 }
 
+function sumUniqueAmounts(records, identity, amount) {
+  const seen = new Set();
+  return records.reduce((total, record, index) => {
+    const key = identity(record) || `row:${index}`;
+    if (seen.has(key)) return total;
+    seen.add(key);
+    const value = Number(amount(record));
+    return Number.isFinite(value) ? total + value : total;
+  }, 0);
+}
+
+function buildAdminFinancialSummary({ maintenance, income, expenses }, selectedFinancialYear) {
+  const matchesYear = (recordYear) => !selectedFinancialYear || recordYear === selectedFinancialYear;
+  const maintenanceIncomeAmount = sumUniqueAmounts(
+    maintenance.filter((record) => ['Q3', 'Q4'].includes(String(record.quarter || '').trim().toUpperCase())
+      && normalizedText(record.status) === 'paid'
+      && matchesYear(maintenanceFinancialYear(record))),
+    (record) => [record.ownerId, record.title, record.quarter, maintenanceFinancialYear(record)].every(Boolean)
+      ? JSON.stringify([record.ownerId, record.title, String(record.quarter).trim().toUpperCase(), maintenanceFinancialYear(record)])
+      : '',
+    (record) => Number(record.paidAmount) > 0 ? record.paidAmount : record.paymentAmount,
+  );
+  const otherIncomeAmount = sumUniqueAmounts(
+    income.filter((record) => normalizedText(record.status) === 'approved'
+      && matchesYear(String(record.financialYear || '').trim() || financialYearFromDate(record.incomeDate))),
+    (record) => String(record.incomeId || record.id || ''),
+    (record) => record.amount,
+  );
+  const totalExpenseAmount = sumUniqueAmounts(
+    expenses.filter((record) => ['approved', 'paid'].includes(normalizedText(record.status))
+      && matchesYear(String(record.financialYear || '').trim() || financialYearFromDate(record.createdDate || record.submittedAt))),
+    (record) => String(record.expenseId || record.id || ''),
+    (record) => record.amount,
+  );
+  const totalIncomeAmount = maintenanceIncomeAmount + otherIncomeAmount;
+  return {
+    maintenanceIncomeAmount,
+    otherIncomeAmount,
+    totalIncomeAmount,
+    totalExpenseAmount,
+    currentOutstanding: totalIncomeAmount - totalExpenseAmount,
+  };
+}
+
 function evidenceReference(data, moduleName, referenceId) {
   const reference = String(referenceId || '');
   const record = {
@@ -853,6 +897,11 @@ export class ExcelTreasuryRepository {
     const memberData = { ...data, owners: ownerRecords, maintenance: filteredMaintenance, expenses: filteredExpenses };
     if (user.app_metadata.role === 'admin') {
       const overview = this.toOverviewData(memberData);
+      const financialSummary = buildAdminFinancialSummary({
+        maintenance: filteredMaintenance,
+        income: data.income || [],
+        expenses: filteredExpenses,
+      }, selectedFinancialYear);
       if (selectedFinancialYear) {
         overview.openingBalance = 0;
         overview.approvedIncome = (data.income || []).filter((item) => item.status === 'Approved' && item.financialYear === selectedFinancialYear).reduce((sum, item) => sum + Number(item.amount), 0);
@@ -864,7 +913,14 @@ export class ExcelTreasuryRepository {
           - data.expenses.filter((item) => item.financialYear === previousFY && item.status === 'Paid').reduce((sum, item) => sum + Number(item.amount), 0);
         overview.openingBalance = overview.previousClosingBalance;
       }
-      return { ...this.toClientData(memberData), adminAccounts: [], ownerCount: ownerRecords.length, financialYears: data.financialYears || [], overview };
+      return {
+        ...this.toClientData(memberData),
+        adminAccounts: [],
+        ownerCount: ownerRecords.length,
+        financialYears: data.financialYears || [],
+        financialSummary,
+        overview,
+      };
     }
     const ownerId = String(user.app_metadata.ownerId || '');
     const ownRecord = ownerRecords.find((owner) => String(owner.ownerId) === ownerId);

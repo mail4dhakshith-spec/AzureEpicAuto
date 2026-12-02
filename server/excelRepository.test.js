@@ -455,6 +455,49 @@ test('generates one ₹1,500 quarterly maintenance record for the selected Owner
   });
 });
 
+test('calculates the selected-year financial summary from unique approved transactions only', async () => {
+  await withRepository(async (repository) => {
+    const financialYear = '2026-27';
+    await repository.transaction((data) => {
+      data.maintenance.push(
+        { ownerId: 'OWN-00001', title: `Quarterly maintenance FY ${financialYear}`, quarter: 'Q3', financialYear, status: 'Paid', paymentAmount: 1500, paidAmount: 1250 },
+        { ownerId: 'OWN-00001', title: `Quarterly maintenance FY ${financialYear}`, quarter: 'Q3', financialYear, status: 'Paid', paymentAmount: 1500, paidAmount: 1250 },
+        { ownerId: 'OWN-00002', title: `Quarterly maintenance FY ${financialYear}`, quarter: 'Q4', financialYear, status: 'Paid', paymentAmount: 1500 },
+        { ownerId: 'OWN-00003', title: `Quarterly maintenance FY ${financialYear}`, quarter: 'Q1', financialYear, status: 'Paid', paymentAmount: 1500, paidAmount: 1500 },
+        { ownerId: 'OWN-00004', title: `Quarterly maintenance FY ${financialYear}`, quarter: 'Q2', financialYear, status: 'Paid', paymentAmount: 1500, paidAmount: 1500 },
+        { ownerId: 'OWN-00005', title: `Quarterly maintenance FY ${financialYear}`, quarter: 'Q3', financialYear, status: 'Approved', paymentAmount: 1500, paidAmount: 1500 },
+        { ownerId: 'OWN-00006', title: `Quarterly maintenance FY ${financialYear}`, quarter: 'Q4', financialYear, status: 'Pending Approval', paymentAmount: 1500, paidAmount: 1500 },
+        { ownerId: 'OWN-00007', title: `Quarterly maintenance FY ${financialYear}`, quarter: 'Q3', financialYear, status: 'Rejected', paymentAmount: 1500, paidAmount: 1500 },
+        { ownerId: 'OWN-00008', title: 'Quarterly maintenance FY 2027-28', quarter: 'Q3', financialYear: '2027-28', status: 'Paid', paymentAmount: 5000, paidAmount: 5000 },
+      );
+      data.income.push(
+        { incomeId: 'INC-00001', title: 'Community hall rental', financialYear, quarter: 'Q1', status: 'Approved', amount: 400 },
+        { incomeId: 'INC-00001', title: 'Community hall rental duplicate', financialYear, quarter: 'Q1', status: 'Approved', amount: 400 },
+        { incomeId: 'INC-00002', title: 'Pending income', financialYear, status: 'Pending', amount: 900 },
+        { incomeId: 'INC-00003', title: 'Rejected income', financialYear, status: 'Rejected', amount: 100 },
+        { incomeId: 'INC-00004', title: 'Next year income', financialYear: '2027-28', status: 'Approved', amount: 2000 },
+      );
+      data.expenses.push(
+        { expenseId: 'EXP-00001', title: 'Approved expense', financialYear, status: 'Approved', amount: 300 },
+        { expenseId: 'EXP-00001', title: 'Approved expense duplicate', financialYear, status: 'Approved', amount: 300 },
+        { expenseId: 'EXP-00002', title: 'Paid expense', financialYear, status: 'Paid', amount: 200 },
+        { expenseId: 'EXP-00003', title: 'Pending expense', financialYear, status: 'Pending', amount: 500 },
+        { expenseId: 'EXP-00004', title: 'Rejected expense', financialYear, status: 'Rejected', amount: 600 },
+        { expenseId: 'EXP-00005', title: 'Next year expense', financialYear: '2027-28', status: 'Paid', amount: 1000 },
+      );
+    });
+
+    const result = await repository.getData(admin, financialYear);
+    assert.deepEqual(result.financialSummary, {
+      maintenanceIncomeAmount: 2750,
+      otherIncomeAmount: 400,
+      totalIncomeAmount: 3150,
+      totalExpenseAmount: 500,
+      currentOutstanding: 2650,
+    });
+  });
+});
+
 test('allows Admins to approve or reject their own income requests', async () => {
   await withRepository(async (repository) => {
     const adminSession = {

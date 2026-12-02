@@ -1476,6 +1476,11 @@ function Dashboard({ data, selectedFinancialYear, setSelectedFinancialYear, role
   const [summaryQuarter, setSummaryQuarter] = useState(getCurrentFinancialQuarter);
   const overviewData = data.overview || data;
   const maintenance = overviewData.maintenance || data.maintenance || [];
+  const financialSummary = data.financialSummary || {};
+  const currentOutstanding = Number(financialSummary.currentOutstanding) || 0;
+  const outstandingDescription = currentOutstanding > 0
+    ? 'Available surplus'
+    : currentOutstanding < 0 ? 'Deficit' : 'Balanced';
   const annualMaintenance = useMemo(() => maintenance.filter((record) => recordMatchesFinancialYear(record, selectedFinancialYear)), [maintenance, selectedFinancialYear]);
   const configuredAmount = Number((data.financialYears || []).find((item) => item.financialYear === selectedFinancialYear)?.quarterlyAmount);
   const quarterlyAmount = configuredAmount > 0 ? configuredAmount : QUARTERLY_MAINTENANCE_AMOUNT;
@@ -1500,6 +1505,14 @@ function Dashboard({ data, selectedFinancialYear, setSelectedFinancialYear, role
     <section className="panel overall-owners-panel" aria-labelledby="overall-owners-heading">
       <div className="panel-heading"><div><h2 id="overall-owners-heading">Overall moved-in owners</h2><p>Unique owners with PlotType set to MovedIn; vacant plots are excluded.</p></div><div className="overall-owner-total"><strong>{overview.totalMovedInOwners}</strong><span>Total owners</span></div></div>
       <div className="overall-owner-phases">{overview.phaseCounts.map((item) => <div className="overall-owner-phase" key={item.phase}><span>{item.phase}</span><strong>{item.count}</strong></div>)}</div>
+    </section>
+    <section className="panel overall-financial-summary" aria-labelledby="overall-financial-summary-heading">
+      <div className="panel-heading"><div><h2 id="overall-financial-summary-heading">Overall Financial Summary</h2><p>Approved income and expenses for FY {selectedFinancialYear}.</p></div></div>
+      <div className="overall-financial-cards">
+        <MetricCard label="Total Income Amount" value={money(financialSummary.totalIncomeAmount)} note="Q3–Q4 paid maintenance + approved other income" tone="green" icon={ArrowUpRight} />
+        <MetricCard label="Total Expense Amount" value={money(financialSummary.totalExpenseAmount)} note="Approved expenses only" tone="coral" icon={ArrowDownLeft} />
+        <MetricCard label="Current Outstanding" value={money(currentOutstanding)} note={outstandingDescription} tone={currentOutstanding < 0 ? 'coral' : currentOutstanding > 0 ? 'amber' : 'blue'} icon={BadgeCheck} />
+      </div>
     </section>
     <section className="panel overall-collected-chart-panel" aria-labelledby="overall-collected-chart-heading">
       <div className="panel-heading overall-collected-chart-heading">
