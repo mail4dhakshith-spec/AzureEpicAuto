@@ -56,15 +56,15 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .nav-submenu { display: grid; gap: 3px; margin: 0 0 3px 9px; padding-left: 8px; border-left: 1px solid #3b4944; }
 .nav-submenu .nav-item { min-height: 38px; height: auto; padding-left: 9px; }
 .nav-submenu .nav-item span:nth-child(2) { font-size: 11px; }
-.sidebar-bottom { margin-top: auto; }
-.fy-side-card { padding: 13px 12px 12px; border: 1px solid #3b4944; border-radius: 5px; background: #27332f; }
+.sidebar-bottom { flex: 0 0 auto; margin-top: auto; }
+.fy-side-card { padding: 7px 9px 6px; border: 1px solid #3b4944; border-radius: 5px; background: #27332f; }
 .fy-side-top, .fy-side-foot { display: flex; justify-content: space-between; color: #94a19b; font: 10px 'DM Mono', monospace; }
 .fy-side-top { align-items: center; letter-spacing: .55px; }
 .live-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #80c99b; box-shadow: 0 0 0 3px rgba(128, 201, 155, .12); }
-.fy-side-card > strong { display: block; margin-top: 9px; font: 600 18px 'Manrope', sans-serif; }
-.fy-progress { height: 4px; margin: 13px 0 8px; overflow: hidden; border-radius: 4px; background: #414e49; }
+.fy-side-top > strong { color: #f4f6f0; font: 600 14px 'Manrope', sans-serif; letter-spacing: 0; }
+.fy-progress { height: 4px; margin: 5px 0 3px; overflow: hidden; border-radius: 4px; background: #414e49; }
 .fy-progress span { display: block; width: 59%; height: 100%; border-radius: inherit; background: #8bc59b; }
-.fy-side-foot { font-size: 9px; }
+.fy-side-foot { font-size: 8px; }
 .settings-link { margin: 10px 0 10px; }
 .topbar-avatar { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #d6b69b; color: #3a302a; font: 700 10px 'Manrope', sans-serif; }
 .main-area { min-height: 100vh; margin-left: 252px; }
@@ -769,7 +769,6 @@ h1, h2, h3, p { margin: 0; }
 .workspace-menu small { color: #96a69c; font-size: 9px; }
 .sidebar-collapse-toggle { display: grid; margin-left: auto; color: #aebbb4; }
 .sidebar-collapse-toggle:hover { background: #34433d; color: #fff; }
-.workbook-link { margin: 8px 0; }
 .workspace-quick-switch { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 39px; margin-top: 9px; padding: 0 10px; border: 1px solid #3b4a43; border-radius: 4px; background: #293732; color: #c8d4cb; cursor: pointer; text-align: left; }
 .workspace-quick-switch:hover { border-color: #597061; background: #34443c; color: #fff; }
 .workspace-quick-switch span { flex: 1; font-size: 10px; }

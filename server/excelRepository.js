@@ -30,8 +30,8 @@ export const SHEETS = {
   },
   income: {
     name: 'Income Details',
-    headers: ['Income ID', 'Income Title', 'Description', 'Income Amount', 'Income Date', 'Financial Year', 'Income Status', 'Requested By', 'Approved By', 'Approved Date', 'Created Date', 'Comments', 'Evidence Name', 'Evidence File', 'Evidence 2 Name', 'Evidence 2 File'],
-    fields: ['incomeId', 'title', 'description', 'amount', 'incomeDate', 'financialYear', 'status', 'requestedBy', 'approvedBy', 'approvedDate', 'createdDate', 'comments', 'evidenceName', 'evidenceFile', 'evidenceName2', 'evidenceFile2'],
+    headers: ['Income ID', 'Income Title', 'Description', 'Income Amount', 'Income Date', 'Financial Year', 'Income Status', 'Requested By', 'Approved By', 'Approved Date', 'Created Date', 'Comments', 'Evidence Name', 'Evidence File', 'Evidence 2 Name', 'Evidence 2 File', 'Quarter', 'Approval Comments'],
+    fields: ['incomeId', 'title', 'description', 'amount', 'incomeDate', 'financialYear', 'status', 'requestedBy', 'approvedBy', 'approvedDate', 'createdDate', 'comments', 'evidenceName', 'evidenceFile', 'evidenceName2', 'evidenceFile2', 'quarter', 'approvalComments'],
   },
   financialYears: {
     name: 'Financial Year Configuration',
@@ -113,6 +113,20 @@ function financialYearFromDate(value) {
   if (Number.isNaN(date.getTime())) return '';
   const year = date.getUTCMonth() >= 3 ? date.getUTCFullYear() : date.getUTCFullYear() - 1;
   return `${year}-${String(year + 1).slice(-2)}`;
+}
+
+function incomeQuarterFromDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || '').trim())) return '';
+  const date = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return '';
+  return `Q${Math.floor(((date.getUTCMonth() + 9) % 12) / 3) + 1}`;
+}
+
+function incomeDateForQuarter(financialYear, quarter) {
+  if (!/^\d{4}-\d{2}$/.test(financialYear) || !QUARTERS.includes(quarter)) return '';
+  const startYear = Number(financialYear.slice(0, 4));
+  const month = [3, 6, 9, 12][QUARTERS.indexOf(quarter)];
+  return isoDate(new Date(Date.UTC(startYear, month, 1)));
 }
 
 function maintenanceFinancialYear(record) {
@@ -235,8 +249,9 @@ function cellsToRecords(definition, rows) {
   });
   const incomeSheet = definition.name === 'Income Details';
   const legacyIncomeHeaders = incomeSheet ? definition.headers.slice(0, 12) : [];
-  const incomeHeadersPreviousCurrent = incomeSheet ? definition.headers.slice(0, -2) : [];
-  const headerVariants = ownerSheet ? ownerHeaderVariants : incomeSheet ? [legacyIncomeHeaders, incomeHeadersPreviousCurrent] : [];
+  const incomeHeadersPreviousCurrent = incomeSheet ? definition.headers.filter((header) => !['Quarter', 'Approval Comments'].includes(header)) : [];
+  const incomeHeadersWithoutEvidence2 = incomeSheet ? incomeHeadersPreviousCurrent.slice(0, -2) : [];
+  const headerVariants = ownerSheet ? ownerHeaderVariants : incomeSheet ? [legacyIncomeHeaders, incomeHeadersWithoutEvidence2, incomeHeadersPreviousCurrent] : [];
   const matchingHeaders = headerVariants.find((headers) => headers.length === actualHeaders.length && headers.every((header, index) => actualHeaders[index] === header));
   const expectedHeaders = matchingHeaders || definition.headers;
   const fields = matchingHeaders ? expectedHeaders.map((header) => definition.headers.indexOf(header === 'Username' ? 'User Name' : header)).map((index) => definition.fields[index]) : definition.fields;
@@ -331,6 +346,8 @@ export class ExcelTreasuryRepository {
         payment.remarks = String(payment.remarks || '').trim();
       }
       for (const income of data.income || []) {
+        income.quarter = String(income.quarter || '').trim() || incomeQuarterFromDate(income.incomeDate);
+        income.approvalComments = String(income.approvalComments || '').trim();
         income.evidenceName = String(income.evidenceName || '').trim();
         income.evidenceFile = String(income.evidenceFile || '').trim();
         income.evidenceName2 = String(income.evidenceName2 || '').trim();
@@ -767,11 +784,13 @@ export class ExcelTreasuryRepository {
       data.income = data.income || [];
       const title = clean(input.title, 120);
       const amount = Number(input.amount);
-      const incomeDate = clean(input.incomeDate, 10);
       const financialYear = clean(input.financialYear, 9);
+      const quarter = clean(input.quarter, 2) || incomeQuarterFromDate(input.incomeDate);
+      const incomeDate = clean(input.incomeDate, 10) || incomeDateForQuarter(financialYear, quarter);
       if (!title || !Number.isFinite(amount) || amount <= 0) throw new Error('Enter a title and income amount greater than zero.');
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(incomeDate)) throw new Error('Enter a valid income date.');
+      if (!QUARTERS.includes(quarter)) throw new Error('Choose a valid financial quarter.');
       if (!/^\d{4}-\d{2}$/.test(financialYear)) throw new Error('Enter a valid financial year.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(incomeDate)) throw new Error('Enter a valid income date.');
       const record = {
         incomeId: nextId('INC', 'incomeId', data.income),
         title,
@@ -779,6 +798,8 @@ export class ExcelTreasuryRepository {
         amount,
         incomeDate,
         financialYear,
+        quarter,
+        approvalComments: '',
         status: 'Pending',
         requestedBy: String(user.app_metadata.ownerId || user.id || ''),
         approvedBy: '',
@@ -807,8 +828,9 @@ export class ExcelTreasuryRepository {
       record.title = clean(input.title, 120);
       record.description = clean(input.description, 1000);
       record.amount = Number(input.amount);
-      record.incomeDate = clean(input.incomeDate, 10);
       record.financialYear = clean(input.financialYear, 9);
+      record.quarter = clean(input.quarter, 2) || incomeQuarterFromDate(input.incomeDate) || record.quarter;
+      record.incomeDate = clean(input.incomeDate, 10) || incomeDateForQuarter(record.financialYear, record.quarter) || record.incomeDate;
       record.comments = clean(input.comments, 1000);
       if (input.evidenceName !== undefined) record.evidenceName = clean(input.evidenceName, 160);
       if (input.evidenceFile !== undefined) record.evidenceFile = clean(input.evidenceFile, 50);
@@ -819,6 +841,7 @@ export class ExcelTreasuryRepository {
       }
       if (!record.title || !Number.isFinite(record.amount) || record.amount <= 0) throw new Error('Enter a title and income amount greater than zero.');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(record.incomeDate) || !/^\d{4}-\d{2}$/.test(record.financialYear)) throw new Error('Enter a valid income date and financial year.');
+      if (!QUARTERS.includes(record.quarter)) throw new Error('Choose a valid financial quarter.');
       return { ...record, id: record.incomeId };
     });
   }
@@ -840,7 +863,7 @@ export class ExcelTreasuryRepository {
       record.status = status;
       record.approvedBy = actorName(user);
       record.approvedDate = isoDate();
-      record.comments = clean(comments, 1000);
+      record.approvalComments = clean(comments, 1000);
       return { ...record, id: record.incomeId };
     });
   }

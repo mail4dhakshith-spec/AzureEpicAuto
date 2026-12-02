@@ -323,6 +323,32 @@ test('persists and authorizes two income evidence files', async () => {
   });
 });
 
+test('creates and updates income records by financial quarter', async () => {
+  await withRepository(async (repository) => {
+    const income = await repository.createIncome({
+      title: 'Community event', description: 'Ticket sales', amount: 2500,
+      financialYear: '2026-27', quarter: 'Q2', comments: 'Collected at the event',
+    }, admin);
+    assert.equal(income.quarter, 'Q2');
+    assert.equal(income.incomeDate, '2026-07-01');
+    assert.equal(income.description, 'Ticket sales');
+    assert.equal(income.comments, 'Collected at the event');
+
+    const updated = await repository.updateIncome(income.id, {
+      title: income.title, description: income.description, amount: income.amount,
+      financialYear: income.financialYear, quarter: 'Q4', comments: income.comments,
+    }, admin);
+    assert.equal(updated.quarter, 'Q4');
+    assert.equal(updated.incomeDate, '2027-01-01');
+    const approved = await repository.updateIncomeStatus(income.id, 'Approved', 'Verified receipt', admin);
+    assert.equal(approved.comments, 'Collected at the event');
+    assert.equal(approved.approvalComments, 'Verified receipt');
+    await assert.rejects(repository.createIncome({
+      title: 'Invalid quarter', amount: 100, financialYear: '2026-27', quarter: 'Q5',
+    }, admin), /valid financial quarter/);
+  });
+});
+
 test('associates an Admin-created expense with the logged-in Admin profile', async () => {
   await withRepository(async (repository) => {
     const adminOwner = await repository.createOwner(ownerInput('Expense Admin', '+15551000048', 'Phase 1', 'A-48'), admin);
@@ -472,7 +498,7 @@ test('allows Admins to approve or reject their own income requests', async () =>
     }, adminSession);
     const rejected = await repository.updateIncomeStatus(rejectedIncome.id, 'Rejected', 'Missing receipt', adminSession);
     assert.equal(rejected.status, 'Rejected');
-    assert.equal(rejected.comments, 'Missing receipt');
+    assert.equal(rejected.approvalComments, 'Missing receipt');
 
     const owner = await repository.createOwner(ownerInput('Income Owner', '+15551000025', 'Phase 1', 'A-25'), admin);
     const ownerSession = { id: owner.id, app_metadata: { role: 'owner', ownerId: owner.id } };
@@ -503,6 +529,7 @@ test('migrates legacy 12-column Income Details rows and preserves values', async
     assert.equal(income.length, 1);
     assert.equal(income[0].title, 'Legacy income');
     assert.equal(income[0].evidenceName, '');
+    assert.equal(income[0].quarter, 'Q3');
     const workbook = await readExcelFile(filePath);
     assert.deepEqual(workbook.find((sheet) => sheet.sheet === SHEETS.income.name).data[0], SHEETS.income.headers);
     assert.equal(income[0].evidenceFile2, '');
@@ -1251,7 +1278,7 @@ test('migrates the previous full upload schemas without losing existing files', 
       { sheet: SHEETS.financialYears.name, data: [SHEETS.financialYears.headers] },
       {
         sheet: SHEETS.income.name,
-        data: [SHEETS.income.headers.slice(0, -2), [
+        data: [SHEETS.income.headers.filter((header) => !['Quarter', 'Approval Comments'].includes(header)).slice(0, -2), [
           'INC-00061', 'Legacy income', 'Description', 500, '2026-04-02', '2026-27',
           'Pending', 'OWN-00061', '', '', '2026-04-02', '', 'proof.png', incomeFile,
         ]],
