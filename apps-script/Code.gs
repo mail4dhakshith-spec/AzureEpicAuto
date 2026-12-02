@@ -2,8 +2,8 @@ const DEFAULT_SPREADSHEET_ID = '1UlZyYdeJN-qrLw2PZS8SxwuMO-qAYvDG';
 const SHEETS = {
   users: { name: 'Users', headers: ['mobile', 'role', 'ownerId', 'status'] },
   owners: { name: 'Owners', headers: ['id', 'createdAt', 'name', 'email', 'phone', 'bank', 'account', 'status'] },
-  expenses: { name: 'Expenses', headers: ['id', 'createdAt', 'updatedAt', 'ownerId', 'owner', 'category', 'description', 'amount', 'submittedAt', 'dueDate', 'status', 'attachmentName', 'attachmentUrl', 'reviewedBy', 'reviewedAt'] },
-  payments: { name: 'Payments', headers: ['id', 'createdAt', 'ownerId', 'owner', 'amount', 'date', 'method', 'reference', 'expenseId', 'attachmentName', 'attachmentUrl'] },
+  expenses: { name: 'Expenses', headers: ['id', 'createdAt', 'updatedAt', 'ownerId', 'owner', 'category', 'description', 'amount', 'submittedAt', 'dueDate', 'status', 'reviewedBy', 'reviewedAt'] },
+  payments: { name: 'Payments', headers: ['id', 'createdAt', 'ownerId', 'owner', 'amount', 'date', 'method', 'reference', 'expenseId'] },
 };
 
 function doPost(event) {
@@ -86,7 +86,6 @@ function createExpense_(input, user) {
     description: String(input.description || '').trim().slice(0, 120),
     amount: amount, submittedAt: new Date().toISOString().slice(0, 10),
     dueDate: String(input.dueDate || '').slice(0, 10), status: 'Pending',
-    attachmentName: String(input.attachmentName || ''), attachment: input.attachment || null,
   };
   if (!expense.category || !expense.description) throw new Error('Category and description are required.');
   return saveRecord_('expenses', expense);
@@ -95,12 +94,6 @@ function createExpense_(input, user) {
 function saveRecord_(collection, record) {
   if (!record || !record.id) throw new Error('A record ID is required.');
   const saved = Object.assign({}, record);
-  if (saved.attachment && saved.attachment.data) {
-    const attachment = saveAttachment_(saved.attachment);
-    saved.attachmentName = attachment.name;
-    saved.attachmentUrl = attachment.url;
-    delete saved.attachment;
-  }
   const sheet = getSheet_(collection);
   const now = new Date().toISOString();
   if (!saved.createdAt) saved.createdAt = now;
@@ -184,25 +177,22 @@ function getSheet_(collection) {
     sheet = spreadsheet.insertSheet(config.name);
     sheet.appendRow(config.headers);
     sheet.setFrozenRows(1);
+  } else {
+    removeLegacyAttachmentColumns_(sheet);
   }
   return sheet;
 }
 
-function saveAttachment_(attachment) {
-  const bytes = Utilities.base64Decode(attachment.data);
-  const blob = Utilities.newBlob(bytes, attachment.type || 'application/octet-stream', attachment.name || 'attachment');
-  const folder = getDriveFolder_();
-  const file = folder.createFile(blob);
-  return { name: file.getName(), url: file.getUrl() };
-}
-
-function getDriveFolder_() {
-  const properties = PropertiesService.getScriptProperties();
-  const folderId = properties.getProperty('DRIVE_FOLDER_ID');
-  if (folderId) return DriveApp.getFolderById(folderId);
-  const folder = DriveApp.createFolder('Ledgerline Treasury Documents');
-  properties.setProperty('DRIVE_FOLDER_ID', folder.getId());
-  return folder;
+function removeLegacyAttachmentColumns_(sheet) {
+  const lastColumn = sheet.getLastColumn();
+  if (!lastColumn) return;
+  const headers = sheet.getRange(1, 1, 1, lastColumn).getDisplayValues()[0];
+  for (let index = headers.length - 1; index >= 0; index -= 1) {
+    const header = String(headers[index] || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (/^(?:payment)?(?:attachment|evidence)\d*(?:filename|filepath|name|file|url|path|base64|data)\d*$/.test(header)) {
+      sheet.deleteColumn(index + 1);
+    }
+  }
 }
 
 function json_(value) {

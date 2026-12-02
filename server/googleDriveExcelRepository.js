@@ -5,10 +5,11 @@ import { ExcelTreasuryRepository } from './excelRepository.js';
 const XLSX_MIME_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 export class GoogleDriveExcelRepository extends ExcelTreasuryRepository {
-  constructor(filePath, { drive, fileId }) {
+  constructor(filePath, { drive, fileId, backupDirectory = '' }) {
     super(filePath);
     this.drive = drive;
     this.fileId = fileId;
+    this.evidenceBackupDirectory = backupDirectory;
     this.downloadPath = `${this.filePath}.drive-download`;
     this.preserveCacheDuringInitialize = false;
   }
@@ -24,10 +25,10 @@ export class GoogleDriveExcelRepository extends ExcelTreasuryRepository {
     }
   }
 
-  async readFile() {
+  async readFile(includeEvidenceContent = false) {
     await this.downloadFromDrive();
     try {
-      return await super.readFile();
+      return await super.readFile(includeEvidenceContent);
     } finally {
       if (!this.preserveCacheDuringInitialize) await this.cleanupCache();
     }

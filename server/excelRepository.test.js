@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -7,10 +7,22 @@ import readExcelFile from 'read-excel-file/node';
 import writeExcelFile from 'write-excel-file/node';
 import { verifyPassword } from './auth.js';
 import { ExcelTreasuryRepository, QUARTERLY_MAINTENANCE_AMOUNT, SHEETS } from './excelRepository.js';
-import { preparePaymentEvidence, readPaymentEvidence } from './paymentEvidence.js';
+import { EVIDENCE_MODULES } from '../shared/evidenceModules.js';
+import { prepareEvidenceUpload } from './evidenceService.js';
 
 const admin = { id: 'admin-1', phone: '+15550000001', app_metadata: { role: 'admin' }, user_metadata: { full_name: 'Treasury Admin' } };
 const ownerHeadersWithoutPlotType = SHEETS.owners.headers.filter((header) => header !== 'PlotType');
+
+async function addEvidence(repository, moduleName, referenceId, user, evidenceType = 'Payment evidence', buffer = Buffer.from('%PDF-1.7\nEvidence\n%%EOF')) {
+  const prepared = prepareEvidenceUpload({ originalName: 'proof.pdf', mimeType: 'application/pdf', buffer }, user);
+  return repository.addEvidence({
+    moduleName,
+    referenceId,
+    evidenceType,
+    prepared: [prepared],
+    user,
+  });
+}
 
 async function withRepository(run) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ssn-treasury-'));
@@ -27,7 +39,7 @@ function ownerInput(name, mobileNumber, phase, plotNumber) {
   return { username: name.toLowerCase().replace(/\s+/g, '.'), password: 'Test-owner-password-1!', name, mobileNumber, email: `${name.split(' ')[0].toLowerCase()}@example.com`, phase, plotNumber, address: 'Community Road', moveInDate: '2026-11-21' };
 }
 
-test('creates exactly the required three worksheets and headers', async () => {
+test('creates the required transaction and evidence worksheets with headers', async () => {
   await withRepository(async (repository, filePath) => {
     const sheets = await readExcelFile(filePath);
     assert.deepEqual(sheets.map((sheet) => sheet.sheet), Object.values(SHEETS).map((sheet) => sheet.name));
@@ -194,19 +206,11 @@ test('creates unique expenses and records approvals, rejection history, and paym
   await withRepository(async (repository) => {
     const owner = await repository.createOwner(ownerInput('Ari Nair', '+15551000010', 'Phase 1', 'A-10'), admin);
     const ownerSession = { id: owner.id, app_metadata: { role: 'owner', ownerId: owner.id } };
-    const attachmentFile = '123e4567-e89b-12d3-a456-426614174000.pdf';
-    const attachmentFile2 = '123e4567-e89b-12d3-a456-426614174005.png';
     await assert.rejects(repository.createExpense({ ownerId: owner.id, title: 'Other expense', amount: 100, expenseType: 'Other' }, ownerSession), /Enter details for the Other/);
-    const expense = await repository.createExpense({ ownerId: owner.id, title: 'Water pump repair', description: 'Replace motor', amount: 12500, expenseType: 'Phase 1 Park', attachmentName: 'invoice.pdf', attachmentFile, attachmentName2: 'photo.png', attachmentFile2 }, ownerSession);
+    const expense = await repository.createExpense({ ownerId: owner.id, title: 'Water pump repair', description: 'Replace motor', amount: 12500, expenseType: 'Phase 1 Park' }, ownerSession);
     assert.match(expense.id, /^EXP-/);
     assert.equal(expense.status, 'Pending');
-    assert.equal(expense.attachmentName, 'invoice.pdf');
-    assert.equal(expense.evidenceName, 'invoice.pdf');
-    assert.equal(expense.evidenceFile, attachmentFile);
-    assert.equal(expense.attachmentFile2, attachmentFile2);
-    assert.equal(await repository.canAccessExpenseAttachment(attachmentFile, admin), true);
-    assert.equal(await repository.canAccessExpenseAttachment(attachmentFile2, admin), true);
-    assert.equal(await repository.canAccessExpenseAttachment(attachmentFile, { app_metadata: { role: 'owner', ownerId: owner.id } }), false);
+    assert.equal('attachmentFile' in expense, false);
     const otherExpense = await repository.createExpense({
       title: 'Special purchase', description: 'Custom equipment', amount: 850, expenseType: 'Other',
       expenseTypeDetails: 'Special equipment for the clubhouse', paymentNumber: 'treasury@example',
@@ -230,96 +234,69 @@ test('creates unique expenses and records approvals, rejection history, and paym
     await assert.rejects(repository.updateExpense(otherExpense.id, {
       title: 'Unauthorized update', amount: 1000, expenseType: 'Road', financialYear: '2026-27',
     }, ownerSession), /Administrator access is required/);
-    const updatedWithAttachmentsPreserved = await repository.updateExpense(expense.id, {
+    const updatedExpense = await repository.updateExpense(expense.id, {
       title: 'Revised water pump repair', description: 'Updated description', amount: 12600,
       expenseType: 'Phase 1 Park', financialYear: '2026-27',
     }, admin);
-    assert.equal(updatedWithAttachmentsPreserved.expense.attachmentFile, attachmentFile);
-    assert.equal(updatedWithAttachmentsPreserved.expense.attachmentFile2, attachmentFile2);
+    assert.equal('attachmentFile' in updatedExpense.expense, false);
     const rejected = await repository.updateExpenseStatus(expense.id, 'Rejected', 'Missing invoice', admin);
     assert.equal(rejected.status, 'Rejected');
     assert.match(rejected.approvedBy, /^Rejected by:/);
     const next = await repository.createExpense({ ownerId: owner.id, title: 'Gate repair', amount: 3000, expenseType: 'Road' }, ownerSession);
     await repository.updateExpenseStatus(next.id, 'Approved', '', admin);
+    await addEvidence(repository, EVIDENCE_MODULES.EXPENSE, next.id, admin);
     const paid = await repository.updateExpenseStatus(next.id, 'Paid', '', admin);
     assert.equal(paid.status, 'Paid');
     assert.equal((await repository.read()).expenses.length, 3);
   });
 });
 
-test('stores expense payment evidence separately and restricts access to Admins', async () => {
+test('associates centralized expense evidence without exposing content in transaction data', async () => {
   await withRepository(async (repository) => {
     const owner = await repository.createOwner(ownerInput('Payment Evidence Owner', '+15551000061', 'Phase 1', 'A-61'), admin);
     const ownerSession = { id: owner.id, app_metadata: { role: 'owner', ownerId: owner.id } };
-    const attachmentFile = '123e4567-e89b-12d3-a456-426614174061.pdf';
     const expense = await repository.createExpense({
       ownerId: owner.id,
       title: 'Water pump repair',
       amount: 12500,
       expenseType: 'Road',
-      attachmentName: 'invoice.pdf',
-      attachmentFile,
       paymentNumber: 'treasury@example',
     }, ownerSession);
-    await repository.updateExpenseStatus(expense.id, 'Approved', '', admin);
-
-    const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const firstEvidence = preparePaymentEvidence({
-      originalName: 'payment-proof.png',
-      mediaType: 'image/png',
-      dataBase64: Buffer.concat([pngSignature, Buffer.from('first')]).toString('base64'),
-    });
-    const paid = await repository.updateExpenseStatus(expense.id, 'Paid', '', admin, [firstEvidence]);
-    assert.equal(paid.status, 'Paid');
-    assert.equal(paid.paymentEvidenceName, 'payment-proof.png');
-    assert.equal(paid.paymentEvidenceFile, firstEvidence.evidenceFile);
-    assert.equal(paid.attachmentFile, attachmentFile);
-    assert.equal(paid.evidenceFile, attachmentFile);
-    assert.equal(await repository.canAccessExpensePaymentEvidence(firstEvidence.evidenceFile, admin), true);
-    assert.equal(await repository.canAccessExpensePaymentEvidence(firstEvidence.evidenceFile, ownerSession), false);
-    assert.equal((await readPaymentEvidence(firstEvidence.evidenceFile, repository, '')).buffer.toString('ascii', 8), 'first');
-
-    const replacementEvidence = preparePaymentEvidence({
-      originalName: 'replacement-proof.png',
-      mediaType: 'image/png',
-      dataBase64: Buffer.concat([pngSignature, Buffer.from('replacement')]).toString('base64'),
-    });
-    const replaced = await repository.updateExpenseStatus(expense.id, 'Paid', '', admin, [replacementEvidence]);
-    assert.equal(replaced.paymentEvidenceName, 'replacement-proof.png');
-    assert.equal(await repository.readPaymentEvidenceData(firstEvidence.evidenceId), null);
-    assert.equal((await repository.readPaymentEvidenceData(replacementEvidence.evidenceId)).fileName, 'replacement-proof.png');
-
-    const deleted = await repository.deleteExpense(expense.id);
-    assert.deepEqual(deleted.paymentEvidenceFiles, [replacementEvidence.evidenceFile]);
-    assert.equal(await repository.readPaymentEvidenceData(replacementEvidence.evidenceId), null);
+    const [evidence] = await addEvidence(repository, EVIDENCE_MODULES.EXPENSE, expense.id, ownerSession, 'Invoice');
+    assert.equal(evidence.fileName, 'proof.pdf');
+    assert.equal((await repository.getEvidence(EVIDENCE_MODULES.EXPENSE, expense.id, ownerSession)).length, 1);
+    assert.equal((await repository.getEvidenceCounts(EVIDENCE_MODULES.EXPENSE, [expense.id], ownerSession))[expense.id], 1);
+    assert.equal(JSON.stringify(await repository.getData(ownerSession)).includes(evidence.evidenceId), false);
+    await assert.rejects(repository.getEvidence(EVIDENCE_MODULES.EXPENSE, expense.id, {
+      id: 'another-owner', app_metadata: { role: 'owner', ownerId: 'another-owner' },
+    }), /access to this transaction evidence/);
+    await assert.rejects(repository.removeEvidence(evidence.mappingId, {
+      id: 'another-owner', app_metadata: { role: 'owner', ownerId: 'another-owner' },
+    }), /access to this transaction evidence/);
+    await assert.equal((await repository.readEvidenceByEvidenceId(evidence.evidenceId, ownerSession)).buffer.toString('ascii'), '%PDF-1.7\nEvidence\n%%EOF');
+    const data = await repository.read();
+    assert.equal(data.evidenceContent.length, 0);
   });
 });
 
-test('persists and authorizes two income evidence files', async () => {
+test('allows an owner to access only their own income evidence', async () => {
   await withRepository(async (repository) => {
     const owner = await repository.createOwner(ownerInput('Income Evidence Owner', '+15551000051', 'Phase 1', 'A-51'), admin);
     const ownerSession = { id: owner.id, app_metadata: { role: 'owner', ownerId: owner.id } };
-    const firstFile = '123e4567-e89b-12d3-a456-426614174051.pdf';
-    const secondFile = '123e4567-e89b-12d3-a456-426614174052.png';
     const income = await repository.createIncome({
       title: 'Community event', amount: 2500, incomeDate: '2026-11-22', financialYear: '2026-27',
-      evidenceName: 'receipt.pdf', evidenceFile: firstFile,
-      evidenceName2: 'photo.png', evidenceFile2: secondFile,
     }, ownerSession);
-
-    assert.equal(income.evidenceFile, firstFile);
-    assert.equal(income.evidenceFile2, secondFile);
-    assert.deepEqual((await repository.getIncome(ownerSession)).map((item) => [item.evidenceFile, item.evidenceFile2]), [[firstFile, secondFile]]);
-    assert.equal(await repository.canAccessIncomeAttachment(firstFile, ownerSession), true);
-    assert.equal(await repository.canAccessIncomeAttachment(secondFile, ownerSession), true);
+    const [evidence] = await addEvidence(repository, EVIDENCE_MODULES.INCOME, income.id, ownerSession, 'Receipt');
+    assert.equal((await repository.getEvidence(EVIDENCE_MODULES.INCOME, income.id, ownerSession))[0].mappingId, evidence.mappingId);
+    assert.equal('evidenceFile' in income, false);
 
     const updated = await repository.updateIncome(income.id, {
       title: 'Community event updated', amount: 2600, incomeDate: '2026-11-23', financialYear: '2026-27',
-      evidenceName: 'updated-receipt.pdf', evidenceFile: firstFile,
-      evidenceName2: 'updated-photo.png', evidenceFile2: secondFile,
     }, ownerSession);
-    assert.equal(updated.evidenceFile2, secondFile);
-    assert.equal(await repository.canAccessIncomeAttachment(secondFile, admin), true);
+    assert.equal('evidenceFile' in updated, false);
+    await assert.rejects(repository.getEvidence(EVIDENCE_MODULES.INCOME, income.id, {
+      id: 'another-owner', app_metadata: { role: 'owner', ownerId: 'another-owner' },
+    }), /access to this transaction evidence/);
   });
 });
 
@@ -375,7 +352,7 @@ test('deletes an Owner and their linked expenses and maintenance records', async
     await repository.createExpense({ ownerId: owner.id, title: 'Water filter', amount: 800, expenseType: 'EB Work' }, { id: owner.id, app_metadata: { role: 'owner', ownerId: owner.id } });
     await repository.generateQuarterlyMaintenance({ ownerId: owner.id, phase: owner.phase, quarter: 'Q3', financialYear: '2026-27' }, admin);
     const deleted = await repository.deleteOwner(owner.id);
-    assert.deepEqual(deleted, { owner: { id: owner.id, name: owner.name }, deletedExpenses: 1, deletedExpenseFiles: [], deletedExpensePaymentEvidenceFiles: [], deletedMaintenance: 1, deletedEvidenceFiles: [] });
+    assert.deepEqual(deleted, { owner: { id: owner.id, name: owner.name }, deletedExpenses: 1, deletedMaintenance: 1 });
     const remaining = await repository.read();
     assert.equal(remaining.owners.length, 0);
     assert.equal(remaining.expenses.length, 0);
@@ -442,6 +419,7 @@ test('generates one ₹1,500 quarterly maintenance record for the selected Owner
     const noah = (await repository.read()).owners.find((owner) => owner.name === 'Noah Ives');
     const secondOwnerRecord = await repository.generateQuarterlyMaintenance({ ...request, ownerId: noah.ownerId, phase: noah.phase }, admin);
     assert.equal(secondOwnerRecord.created[0].ownerId, noah.ownerId);
+    await addEvidence(repository, EVIDENCE_MODULES.MAINTENANCE, first.created[0].id, admin);
     await repository.updateMaintenanceStatus({ ownerId: first.created[0].ownerId, title: first.created[0].title, quarter: 'Q2', status: 'Paid' }, admin);
     const paidRecord = (await repository.read()).maintenance.find((item) => item.ownerId === mia.id && item.quarter === 'Q2');
     assert.equal(paidRecord.status, 'Paid');
@@ -528,11 +506,10 @@ test('migrates legacy 12-column Income Details rows and preserves values', async
     const income = (await repository.read()).income;
     assert.equal(income.length, 1);
     assert.equal(income[0].title, 'Legacy income');
-    assert.equal(income[0].evidenceName, '');
     assert.equal(income[0].quarter, 'Q3');
     const workbook = await readExcelFile(filePath);
     assert.deepEqual(workbook.find((sheet) => sheet.sheet === SHEETS.income.name).data[0], SHEETS.income.headers);
-    assert.equal(income[0].evidenceFile2, '');
+    assert.equal('evidenceFile' in income[0], false);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -571,7 +548,7 @@ test('shows Admin-role owner maintenance through the FY title fallback', async (
   await withRepository(async (repository) => {
     await repository.transaction((data) => {
       data.owners.push({ ownerId: 'ADM-OWNER-0002', username: 'admin.owner2', password: 'Test-owner-password-1!', name: 'Admin Owner Two', mobileNumber: '+15551000023', email: 'admin.owner2@example.invalid', phase: 'Phase 2', plotNumber: 'A-23', address: 'Community Road', secondaryMobileNumber: '', secondaryEmail: '', createdDate: '2026-11-21', createdBy: 'Treasury Admin', role: 'Admin', moveInDate: '2026-11-21' });
-      data.maintenance.push({ ownerId: 'ADM-OWNER-0002', ownerName: 'Admin Owner Two', title: 'Quarterly maintenance FY 2026-27', quarter: 'Q1', plotNumber: 'A-23', phaseNumber: '2', paymentAmount: 1500, status: 'Pending', createdDate: '2026-11-21', createdBy: 'Treasury Admin', paymentDate: '', paymentMethod: '', reference: '', evidenceFile: '', financialYear: '' });
+      data.maintenance.push({ ownerId: 'ADM-OWNER-0002', ownerName: 'Admin Owner Two', title: 'Quarterly maintenance FY 2026-27', quarter: 'Q1', plotNumber: 'A-23', phaseNumber: '2', paymentAmount: 1500, status: 'Pending', createdDate: '2026-11-21', createdBy: 'Treasury Admin', paymentDate: '', paymentMethod: '', reference: '', financialYear: '' });
     });
     const result = await repository.getData({ id: 'ADM-OWNER-0002', app_metadata: { role: 'admin', ownerId: 'ADM-OWNER-0002' }, user_metadata: { full_name: 'Admin Owner Two' } }, '2026-27');
     assert.equal(result.maintenance.length, 1);
@@ -604,15 +581,15 @@ test('separates My Maintenance and Owners Maintenance API scopes', async () => {
   });
 });
 
-test('allows an Owner to edit their pending payment details with evidence only for their own record', async () => {
+test('allows an Owner to submit payment details after attaching their own evidence', async () => {
   await withRepository(async (repository) => {
     const owner = await repository.createOwner(ownerInput('Nia Roe', '+15551000041', 'Phase 2', 'B-41'), admin);
     const otherOwner = await repository.createOwner(ownerInput('Omar Roe', '+15551000042', 'Phase 3', 'C-42'), admin);
     const generated = await repository.generateQuarterlyMaintenance({ ownerId: owner.id, phase: owner.phase, quarter: 'Q1', financialYear: '2026-27' }, admin);
     const payment = generated.created[0];
     const ownerSession = { id: owner.id, phone: owner.phone, app_metadata: { role: 'owner', ownerId: owner.id }, user_metadata: { full_name: owner.name } };
-    const evidenceFile = '123e4567-e89b-12d3-a456-426614174000.jpg';
-    await assert.rejects(repository.updateOwnerMaintenanceDetails({ title: payment.title, quarter: payment.quarter, paymentDate: '2026-11-09', paymentMethod: 'UPI', paidAmount: 1500 }, ownerSession), /Upload valid JPG, PNG, or PDF/);
+    await assert.rejects(repository.updateOwnerMaintenanceDetails({ title: payment.title, quarter: payment.quarter, paymentDate: '2026-11-09', paymentMethod: 'UPI', paidAmount: 1500 }, ownerSession), /Add payment evidence/);
+    const [evidence] = await addEvidence(repository, EVIDENCE_MODULES.MAINTENANCE, payment.id, ownerSession);
     const updated = await repository.updateOwnerMaintenanceDetails({
       title: payment.title,
       quarter: payment.quarter,
@@ -621,11 +598,8 @@ test('allows an Owner to edit their pending payment details with evidence only f
       paidAmount: 1500,
       reference: 'UPI-00041',
       remarks: 'Quarterly maintenance payment',
-      evidenceFile,
-      evidenceName: 'payment-proof.jpg',
     }, ownerSession);
-    assert.equal(updated.payment.evidenceFile, evidenceFile);
-    assert.equal(updated.payment.evidenceName, 'payment-proof.jpg');
+    assert.equal('evidenceFile' in updated.payment, false);
     assert.equal(updated.payment.paymentDate, '2026-11-09');
     assert.equal(updated.payment.paymentMethod, 'UPI');
     assert.equal(updated.payment.paidAmount, 1500);
@@ -637,20 +611,17 @@ test('allows an Owner to edit their pending payment details with evidence only f
       paymentDate: '2026-11-09',
       paymentMethod: 'UPI',
       paidAmount: 1500,
-      evidenceFile,
     }, ownerSession), /awaiting Admin approval/);
-    assert.equal(await repository.canAccessMaintenanceEvidence(evidenceFile, ownerSession), true);
-    assert.equal(await repository.canAccessMaintenanceEvidence(evidenceFile, admin), true);
-    assert.equal(await repository.canAccessMaintenanceEvidence(evidenceFile, {
+    assert.equal((await repository.getEvidence(EVIDENCE_MODULES.MAINTENANCE, payment.id, ownerSession))[0].mappingId, evidence.mappingId);
+    await assert.rejects(repository.getEvidence(EVIDENCE_MODULES.MAINTENANCE, payment.id, {
       app_metadata: { role: 'owner', ownerId: otherOwner.id },
-    }), false);
+    }), /access to this transaction evidence/);
     await assert.rejects(repository.updateOwnerMaintenanceDetails({
       title: payment.title,
       quarter: payment.quarter,
       paymentDate: '2026-11-09',
       paymentMethod: 'UPI',
       paidAmount: 1500,
-      evidenceFile,
     }, { app_metadata: { role: 'owner', ownerId: otherOwner.id } }), /not found for this Owner/);
     await repository.updateMaintenanceStatus({ ownerId: owner.id, title: payment.title, quarter: payment.quarter, status: 'Paid' }, admin);
     await assert.rejects(repository.updateOwnerMaintenanceDetails({
@@ -659,7 +630,6 @@ test('allows an Owner to edit their pending payment details with evidence only f
       paymentDate: '2026-11-10',
       paymentMethod: 'UPI',
       paidAmount: 1500,
-      evidenceFile,
     }, ownerSession), /Only pending/);
   });
 });
@@ -670,20 +640,6 @@ test('allows an Admin to edit payment details and evidence while marking an unpa
     const payment = (await repository.generateQuarterlyMaintenance({
       ownerId: owner.id, phase: owner.phase, quarter: 'Q1', financialYear: '2026-27',
     }, admin)).created[0];
-    const jpeg = Buffer.from([0xff, 0xd8, 0xff]);
-    const pdf = Buffer.from('%PDF-1.7\nPayment evidence\n%%EOF', 'ascii');
-    const preparedEvidence = [
-      preparePaymentEvidence({
-        originalName: 'admin-payment-proof.jpg',
-        mediaType: 'image/jpeg',
-        dataBase64: jpeg.toString('base64'),
-      }),
-      preparePaymentEvidence({
-        originalName: 'admin-payment-proof-2.pdf',
-        mediaType: 'application/pdf',
-        dataBase64: pdf.toString('base64'),
-      }),
-    ];
     const details = {
       ownerId: owner.id,
       title: payment.title,
@@ -698,29 +654,17 @@ test('allows an Admin to edit payment details and evidence while marking an unpa
     await assert.rejects(repository.updateAdminMaintenanceDetails(details, {
       app_metadata: { role: 'owner', ownerId: owner.id },
     }), /Administrator access is required/);
-    await assert.rejects(repository.updateAdminMaintenanceDetails(details, admin), /Upload valid JPG, PNG, or PDF/);
-
-    const updated = await repository.updateAdminMaintenanceDetails({
-      ...details,
-      evidenceFile: preparedEvidence[0].evidenceFile,
-      evidenceName: preparedEvidence[0].evidenceName,
-      evidenceFile2: preparedEvidence[1].evidenceFile,
-      evidenceName2: preparedEvidence[1].evidenceName,
-      preparedEvidence,
-    }, admin);
-    assert.equal(updated.previousEvidenceFile, '');
-    assert.equal(updated.payment.evidenceFile, preparedEvidence[0].evidenceFile);
-    assert.equal(updated.payment.evidenceName, 'admin-payment-proof.jpg');
-    assert.equal(updated.payment.evidenceFile2, preparedEvidence[1].evidenceFile);
-    assert.equal(updated.payment.evidenceName2, 'admin-payment-proof-2.pdf');
-    assert.equal(await repository.canAccessMaintenanceEvidence(updated.payment.evidenceFile2, admin), true);
-    assert.equal((await repository.readPaymentEvidenceData(preparedEvidence[1].evidenceId)).dataBase64, pdf.toString('base64'));
+    await addEvidence(repository, EVIDENCE_MODULES.MAINTENANCE, payment.id, admin);
+    const updated = await repository.updateAdminMaintenanceDetails(details, admin);
     assert.equal(updated.payment.paymentDate, '2026-11-12');
     assert.equal(updated.payment.paymentMethod, 'UPI');
     assert.equal(updated.payment.paidAmount, 1500);
     assert.equal(updated.payment.reference, 'UPI-00045');
     assert.equal(updated.payment.remarks, 'Verified by Admin');
     assert.equal(updated.payment.status, 'Paid');
+    assert.equal((await repository.getEvidence(EVIDENCE_MODULES.MAINTENANCE, payment.id, admin)).length, 1);
+    await addEvidence(repository, EVIDENCE_MODULES.MAINTENANCE, payment.id, admin, 'Supporting document', Buffer.from('%PDF-1.7\nAdmin update\n%%EOF'));
+    assert.equal((await repository.getEvidence(EVIDENCE_MODULES.MAINTENANCE, payment.id, admin)).length, 2);
     await assert.rejects(repository.updateAdminMaintenanceDetails(details, admin), /Paid maintenance records are read-only/);
   });
 });
@@ -732,31 +676,27 @@ test('allows an owner to resubmit rejected evidence but prevents updates after a
     const [payment] = (await repository.generateQuarterlyMaintenance({
       ownerId: owner.id, phase: owner.phase, quarter: 'Q2', financialYear: '2026-27',
     }, admin)).created;
-    const firstEvidence = '123e4567-e89b-12d3-a456-426614174000.jpg';
+    await addEvidence(repository, EVIDENCE_MODULES.MAINTENANCE, payment.id, ownerSession);
     const submission = {
       title: payment.title,
       quarter: payment.quarter,
       paymentDate: '2026-11-10',
       paymentMethod: 'Bank transfer',
       paidAmount: 1500,
-      evidenceFile: firstEvidence,
-      evidenceName: 'first-proof.jpg',
     };
     await repository.updateOwnerMaintenanceDetails(submission, ownerSession);
     await repository.updateMaintenanceStatus({
       ownerId: owner.id, title: payment.title, quarter: payment.quarter, status: 'Rejected',
     }, admin);
-    const secondEvidence = '123e4567-e89b-12d3-a456-426614174001.pdf';
-    const resubmitted = await repository.updateOwnerMaintenanceDetails({
-      ...submission, evidenceFile: secondEvidence, evidenceName: 'updated-proof.pdf',
-    }, ownerSession);
-    assert.equal(resubmitted.previousEvidenceFile, firstEvidence);
+    await addEvidence(repository, EVIDENCE_MODULES.MAINTENANCE, payment.id, ownerSession, 'Payment evidence', Buffer.from('%PDF-1.7\nReplacement proof\n%%EOF'));
+    const resubmitted = await repository.updateOwnerMaintenanceDetails(submission, ownerSession);
     assert.equal(resubmitted.payment.status, 'Pending Approval');
+    assert.equal((await repository.getEvidence(EVIDENCE_MODULES.MAINTENANCE, payment.id, ownerSession)).length, 2);
     await repository.updateMaintenanceStatus({
       ownerId: owner.id, title: payment.title, quarter: payment.quarter, status: 'Paid',
     }, admin);
     await assert.rejects(repository.updateOwnerMaintenanceDetails({
-      ...submission, evidenceFile: '123e4567-e89b-12d3-a456-426614174002.jpg',
+      ...submission,
     }, ownerSession), /Only pending or rejected/);
   });
 });
@@ -784,14 +724,13 @@ test('allows an Admin to submit only their own maintenance payment and prevents 
       id: adminOwner.id,
       app_metadata: { role: 'admin', ownerId: adminOwner.id },
     };
+    await addEvidence(repository, EVIDENCE_MODULES.MAINTENANCE, ownerPayment.id, adminOwnerSession);
     const submission = {
       title: ownerPayment.title,
       quarter: ownerPayment.quarter,
       paymentDate: '2026-11-10',
       paymentMethod: 'UPI',
       paidAmount: 1500,
-      evidenceFile: '123e4567-e89b-12d3-a456-426614174003.jpg',
-      evidenceName: 'admin-payment-proof.jpg',
     };
     const updated = await repository.updateOwnerMaintenanceDetails(submission, adminOwnerSession);
     assert.equal(updated.payment.status, 'Pending Approval');
@@ -800,12 +739,24 @@ test('allows an Admin to submit only their own maintenance payment and prevents 
       title: otherPayment.title,
       quarter: otherPayment.quarter,
     }, adminOwnerSession), /not found for this Owner/);
-    await assert.rejects(repository.updateMaintenanceStatus({
+    const ownPaymentInput = {
       ownerId: adminOwner.id,
       title: ownerPayment.title,
       quarter: ownerPayment.quarter,
+    };
+    const staleIdentitySession = {
+      ...adminOwnerSession,
+      app_metadata: { ...adminOwnerSession.app_metadata, ownerId: 'stale-owner-id' },
+    };
+    await assert.rejects(repository.updateMaintenanceStatus({
+      ...ownPaymentInput,
       status: 'Paid',
-    }, adminOwnerSession), /cannot approve or reject your own/);
+    }, staleIdentitySession), /cannot approve or reject your own/);
+    await assert.rejects(repository.updateMaintenanceStatus({
+      ...ownPaymentInput,
+      status: 'Rejected',
+    }, staleIdentitySession), /cannot approve or reject your own/);
+    await assert.rejects(repository.updateAdminMaintenanceDetails(ownPaymentInput, staleIdentitySession), /cannot approve or reject your own/);
   });
 });
 
@@ -965,7 +916,7 @@ test('adds Owner payment detail columns to existing Maintenance sheets without l
     assert.equal(migratedPayment.ownerId, 'OWN-00010');
     assert.equal(migratedPayment.paymentAmount, 1500);
     assert.equal(migratedPayment.paymentDate, '');
-    assert.equal(migratedPayment.evidenceFile, '');
+    assert.equal('evidenceFile' in migratedPayment, false);
     assert.equal(migratedPayment.paidAmount, '');
     assert.equal(migratedPayment.remarks, '');
   } finally {
@@ -973,7 +924,7 @@ test('adds Owner payment detail columns to existing Maintenance sheets without l
   }
 });
 
-test('preserves maintenance evidence names and references in the current workbook schema', async () => {
+test('removes legacy maintenance attachment columns while preserving transaction details', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ssn-treasury-maintenance-evidence-schema-'));
   const filePath = path.join(directory, 'treasury.xlsx');
   const maintenanceHeaders = [
@@ -996,10 +947,8 @@ test('preserves maintenance evidence names and references in the current workboo
     const repository = new ExcelTreasuryRepository(filePath);
     await repository.initialize();
     const payment = (await repository.read()).maintenance[0];
-    assert.equal(payment.evidenceName, 'payment-proof.jpg');
-    assert.equal(payment.evidenceFile, 'data:image/jpeg;base64,/9j/2Q==');
-    assert.equal(payment.evidenceName2, '');
-    assert.equal(payment.evidenceFile2, '');
+    assert.equal('evidenceName' in payment, false);
+    assert.equal('evidenceFile' in payment, false);
     assert.equal(payment.financialYear, '2026-27');
     assert.equal(payment.paidAmount, '');
     assert.equal(payment.remarks, '');
@@ -1008,76 +957,6 @@ test('preserves maintenance evidence names and references in the current workboo
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
-});
-
-test('stores large maintenance evidence as Base64 chunks in the workbook and replaces old chunks', async () => {
-  await withRepository(async (repository, filePath) => {
-    const owner = await repository.createOwner(ownerInput('Evidence Owner', '+15551000046', 'Phase 1', 'A-46'), admin);
-    const ownerSession = { id: owner.id, app_metadata: { role: 'owner', ownerId: owner.id } };
-    const [payment] = (await repository.generateQuarterlyMaintenance({
-      ownerId: owner.id,
-      phase: owner.phase,
-      quarter: 'Q1',
-      financialYear: '2026-27',
-    }, admin)).created;
-    const firstPdf = Buffer.alloc(3_200_000);
-    Buffer.from('%PDF-1.7\n').copy(firstPdf);
-    const firstEvidence = preparePaymentEvidence({
-      originalName: 'first-receipt.pdf',
-      mediaType: 'application/pdf',
-      dataBase64: firstPdf.toString('base64'),
-    });
-    const details = {
-      title: payment.title,
-      quarter: payment.quarter,
-      paymentDate: '2026-04-02',
-      paymentMethod: 'UPI',
-      paidAmount: 1500,
-      preparedEvidence: [firstEvidence],
-      evidenceFile: firstEvidence.evidenceFile,
-      evidenceName: firstEvidence.evidenceName,
-    };
-
-    await repository.updateOwnerMaintenanceDetails(details, ownerSession);
-    const storedEvidence = await repository.readPaymentEvidenceData(firstEvidence.evidenceId);
-    assert.equal(storedEvidence.dataBase64, firstPdf.toString('base64'));
-    const workbook = await readExcelFile(filePath);
-    const evidenceRows = workbook.find((sheet) => sheet.sheet === SHEETS.paymentEvidence.name).data.slice(1);
-    assert.equal(evidenceRows.length, firstEvidence.chunks.length);
-    assert.ok(evidenceRows.every((row) => row[5].length <= 30_000));
-    const evidenceFile = await readPaymentEvidence(firstEvidence.evidenceFile, repository, '');
-    assert.deepEqual(evidenceFile.buffer, firstPdf);
-
-    await repository.updateMaintenanceStatus({
-      ownerId: owner.id,
-      title: payment.title,
-      quarter: payment.quarter,
-      status: 'Rejected',
-    }, admin);
-    const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    const secondPng = Buffer.concat([pngSignature, Buffer.alloc(30_005, 1)]);
-    const secondEvidence = preparePaymentEvidence({
-      originalName: 'replacement-receipt.png',
-      mediaType: 'image/png',
-      dataBase64: secondPng.toString('base64'),
-    });
-    const replacement = await repository.updateOwnerMaintenanceDetails({
-      ...details,
-      preparedEvidence: [secondEvidence],
-      evidenceFile: secondEvidence.evidenceFile,
-      evidenceName: secondEvidence.evidenceName,
-    }, ownerSession);
-    assert.deepEqual(replacement.previousEvidenceFiles, [firstEvidence.evidenceFile]);
-    assert.equal(await repository.readPaymentEvidenceData(firstEvidence.evidenceId), null);
-    assert.equal((await repository.readPaymentEvidenceData(secondEvidence.evidenceId)).dataBase64, secondPng.toString('base64'));
-    const deleted = await repository.deleteMaintenance({
-      ownerId: owner.id,
-      title: payment.title,
-      quarter: payment.quarter,
-    }, admin);
-    assert.deepEqual(deleted.evidenceFiles, [secondEvidence.evidenceFile]);
-    assert.equal((await repository.read()).paymentEvidence.length, 0);
-  });
 });
 
 test('migrates legacy Maintenance sheets where Evidence File replaced the Evidence Name column', async () => {
@@ -1106,8 +985,8 @@ test('migrates legacy Maintenance sheets where Evidence File replaced the Eviden
 
       const payment = (await repository.read()).maintenance[0];
       assert.equal(payment.ownerId, 'OWN-00012');
-      assert.equal(payment.evidenceName, '');
-      assert.equal(payment.evidenceFile, paymentRow[13]);
+      assert.equal('evidenceName' in payment, false);
+      assert.equal('evidenceFile' in payment, false);
       assert.equal(payment.financialYear, '2026-27');
       const workbook = await readExcelFile(filePath);
       assert.deepEqual(workbook.find((sheet) => sheet.sheet === SHEETS.maintenance.name).data[0], SHEETS.maintenance.headers);
@@ -1138,7 +1017,7 @@ test('preserves existing plain-text Owner passwords in the Excel database', asyn
   }
 });
 
-test('adds Expense attachment columns to existing Expense sheets without losing records', async () => {
+test('removes legacy Expense attachment columns without losing records', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ssn-treasury-expense-migration-'));
   const filePath = path.join(directory, 'treasury.xlsx');
   const legacyHeaders = SHEETS.expenses.headers.slice(0, 8);
@@ -1156,19 +1035,18 @@ test('adds Expense attachment columns to existing Expense sheets without losing 
     const migratedExpense = (await repository.read()).expenses[0];
     assert.equal(migratedExpense.expenseId, 'EXP-00010');
     assert.equal(migratedExpense.title, 'Legacy expense');
-    assert.equal(migratedExpense.attachmentName, '');
-    assert.equal(migratedExpense.attachmentFile, '');
+    assert.equal('attachmentName' in migratedExpense, false);
+    assert.equal('attachmentFile' in migratedExpense, false);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
 
-test('adds Expense Type to attachment-enabled Expense sheets without losing attachments', async () => {
+test('preserves Expense Type while discarding legacy attachment values', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ssn-treasury-expense-type-migration-'));
   const filePath = path.join(directory, 'treasury.xlsx');
-  const priorHeaders = SHEETS.expenses.headers.slice(0, 10);
-  const attachmentFile = '123e4567-e89b-12d3-a456-426614174000.pdf';
-  const expenseRow = ['EXP-00011', 'Existing expense', 'Invoice review', '', 450, '', '+15551000011', 'Pending', 'invoice.pdf', attachmentFile];
+  const priorHeaders = ['Expense ID', 'Title', 'Description', 'Comment', 'Amount', 'Approved By', 'Requested By', 'Status', 'Attachment Name', 'Attachment File', 'Expense Type', 'Financial Year'];
+  const expenseRow = ['EXP-00011', 'Existing expense', 'Invoice review', '', 450, '', '+15551000011', 'Pending', 'invoice.pdf', '123e4567-e89b-12d3-a456-426614174000.pdf', 'Road', '2026-27'];
   try {
     await writeExcelFile([
       { sheet: SHEETS.owners.name, data: [SHEETS.owners.headers] },
@@ -1181,9 +1059,43 @@ test('adds Expense Type to attachment-enabled Expense sheets without losing atta
     assert.deepEqual(workbook.find((sheet) => sheet.sheet === SHEETS.expenses.name).data[0], SHEETS.expenses.headers);
     const migratedExpense = (await repository.read()).expenses[0];
     assert.equal(migratedExpense.expenseId, 'EXP-00011');
-    assert.equal(migratedExpense.attachmentName, 'invoice.pdf');
-    assert.equal(migratedExpense.attachmentFile, attachmentFile);
-    assert.equal(migratedExpense.expenseType, '');
+    assert.equal('attachmentName' in migratedExpense, false);
+    assert.equal('attachmentFile' in migratedExpense, false);
+    assert.equal(migratedExpense.expenseType, 'Road');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('removes duplicate legacy attachment headers from Expense Details', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ssn-treasury-expense-duplicate-attachments-'));
+  const filePath = path.join(directory, 'treasury.xlsx');
+  const headers = [
+    'Expense ID', 'Title', 'Description', 'Comment', 'Amount', 'Approved By', 'Requested By', 'Status',
+    'Attachment Name', 'Attachment Name', 'Attachment 2 Name', 'Attachment 2 File',
+    'Payment Evidence Name', 'Payment Evidence File', 'Payment Evidence 2 Name', 'Payment Evidence 2 File',
+    'Expense Type', 'Financial Year',
+  ];
+  const expenseRow = [
+    'EXP-00013', 'Existing expense', 'Invoice review', '', 450, '', '+15551000013', 'Pending',
+    'receipt.pdf', 'receipt-copy.pdf', 'invoice.pdf', 'legacy-content',
+    'payment.pdf', 'payment-content', 'payment-2.pdf', 'payment-2-content',
+    'Road', '2026-27',
+  ];
+  try {
+    await writeExcelFile([
+      { sheet: SHEETS.owners.name, data: [SHEETS.owners.headers] },
+      { sheet: SHEETS.expenses.name, data: [headers, expenseRow] },
+      { sheet: SHEETS.maintenance.name, data: [SHEETS.maintenance.headers] },
+    ]).toFile(filePath);
+    const repository = new ExcelTreasuryRepository(filePath);
+    await repository.initialize();
+    const workbook = await readExcelFile(filePath);
+    assert.deepEqual(workbook.find((sheet) => sheet.sheet === SHEETS.expenses.name).data[0], SHEETS.expenses.headers);
+    const migratedExpense = (await repository.read()).expenses[0];
+    assert.equal(migratedExpense.expenseId, 'EXP-00013');
+    assert.equal(migratedExpense.expenseType, 'Road');
+    assert.equal(migratedExpense.financialYear, '2026-27');
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -1225,7 +1137,7 @@ test('migrates Expense Details with reordered headers and empty extra columns', 
     assert.equal(migratedExpense.expenseId, 'EXP-00012');
     assert.equal(migratedExpense.expenseTypeDetails, 'Community event');
     assert.equal(migratedExpense.paymentNumber, 'owner@upi');
-    assert.equal(migratedExpense.attachmentFile, values['Attachment File']);
+    assert.equal('attachmentFile' in migratedExpense, false);
     const workbook = await readExcelFile(filePath);
     assert.deepEqual(workbook.find((sheet) => sheet.sheet === SHEETS.expenses.name).data[0], SHEETS.expenses.headers);
   } finally {
@@ -1251,72 +1163,87 @@ test('rejects unknown populated Expense Details columns instead of discarding da
   }
 });
 
-test('migrates the previous full upload schemas without losing existing files', async () => {
+test('backs up and removes legacy attachment data while preserving transactions', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ssn-two-file-migration-'));
   const filePath = path.join(directory, 'treasury.xlsx');
-  const expenseFile = '123e4567-e89b-12d3-a456-426614174061.pdf';
-  const incomeFile = '123e4567-e89b-12d3-a456-426614174062.png';
-  const maintenanceFile = '123e4567-e89b-12d3-a456-426614174063.jpg';
+  const legacyBase64 = Buffer.from('%PDF-1.7 legacy attachment').toString('base64');
   try {
     await writeExcelFile([
       { sheet: SHEETS.owners.name, data: [SHEETS.owners.headers] },
       {
         sheet: SHEETS.expenses.name,
-        data: [SHEETS.expenses.headers.slice(0, -2), [
+        data: [[
+          'Expense ID', 'Title', 'Description', 'Comment', 'Amount', 'Approved By', 'Requested By', 'Status',
+          'Attachment Name', 'Attachment File', 'Attachment 2 Name', 'Attachment 2 File', 'Expense Type', 'Financial Year',
+        ], [
           'EXP-00061', 'Legacy expense', 'Description', '', 120, '', '+15551000061', 'Pending',
-          'receipt.pdf', expenseFile, 'Road', 'receipt.pdf', expenseFile, '2026-27',
+          'receipt.pdf', legacyBase64, 'photo.png', 'another-legacy-file', 'Road', '2026-27',
         ]],
       },
       {
         sheet: SHEETS.maintenance.name,
-        data: [SHEETS.maintenance.headers.slice(0, -2), [
+        data: [[
+          ...SHEETS.maintenance.headers, 'Payment Evidence Name', 'Payment Evidence File',
+        ], [
           'OWN-00061', 'Legacy owner', 'Quarterly maintenance FY 2026-27', 'Q1', 'A-61', '1',
           1500, 'Pending Approval', '2026-04-01', 'Admin', '2026-04-02', 'UPI', 'REF-61',
-          'proof.jpg', maintenanceFile, '2026-27', '', '',
+          '2026-27', 1500, 'Notes', 'old-proof.pdf', legacyBase64,
         ]],
       },
       { sheet: SHEETS.financialYears.name, data: [SHEETS.financialYears.headers] },
       {
         sheet: SHEETS.income.name,
-        data: [SHEETS.income.headers.filter((header) => !['Quarter', 'Approval Comments'].includes(header)).slice(0, -2), [
+        data: [[...SHEETS.income.headers, 'Evidence Name', 'Evidence File'], [
           'INC-00061', 'Legacy income', 'Description', 500, '2026-04-02', '2026-27',
-          'Pending', 'OWN-00061', '', '', '2026-04-02', '', 'proof.png', incomeFile,
+          'Pending', 'OWN-00061', '', '', '2026-04-02', 'Notes', 'Q1', '', 'proof.png', legacyBase64,
         ]],
       },
+      { sheet: 'Payment Evidence', data: [['Evidence ID', 'Base64 Data'], ['old-id', legacyBase64]] },
     ]).toFile(filePath);
+    const original = await readFile(filePath);
 
     const repository = new ExcelTreasuryRepository(filePath);
     await repository.initialize();
     const migrated = await repository.read();
-    assert.equal(migrated.expenses[0].attachmentFile, expenseFile);
-    assert.equal(migrated.expenses[0].attachmentFile2, '');
-    assert.equal(migrated.maintenance[0].evidenceFile, maintenanceFile);
-    assert.equal(migrated.maintenance[0].evidenceFile2, '');
-    assert.equal(migrated.income[0].evidenceFile, incomeFile);
-    assert.equal(migrated.income[0].evidenceFile2, '');
+    assert.equal(migrated.expenses[0].title, 'Legacy expense');
+    assert.equal(migrated.expenses[0].expenseType, 'Road');
+    assert.equal(migrated.maintenance[0].ownerId, 'OWN-00061');
+    assert.equal(migrated.maintenance[0].status, 'Pending Approval');
+    assert.equal(migrated.income[0].title, 'Legacy income');
+    assert.equal(migrated.evidence.length, 0);
+    assert.equal(migrated.evidenceContent.length, 0);
+    assert.equal(migrated.evidenceMapping.length, 0);
+    for (const record of [...migrated.expenses, ...migrated.maintenance, ...migrated.income]) {
+      assert.equal(Object.keys(record).some((key) => /attachment|evidencefile|evidencename/i.test(key)), false);
+    }
 
     const workbook = await readExcelFile(filePath);
+    assert.deepEqual(workbook.map((sheet) => sheet.sheet), Object.values(SHEETS).map((sheet) => sheet.name));
     for (const key of ['expenses', 'maintenance', 'income']) {
       assert.deepEqual(workbook.find((sheet) => sheet.sheet === SHEETS[key].name).data[0], SHEETS[key].headers);
     }
+    const backupName = (await readdir(directory)).find((name) => name.startsWith('treasury.before-evidence-cleanup-'));
+    assert.ok(backupName);
+    assert.deepEqual(await readFile(path.join(directory, backupName)), original);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });
 
-test('migrates single-file Expense records when request fields are added', async () => {
+test('removes legacy single-file Expense attachment values', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ssn-expense-fields-migration-'));
   const filePath = path.join(directory, 'treasury.xlsx');
-  const attachmentFile = '123e4567-e89b-12d3-a456-426614174071.pdf';
   try {
     await writeExcelFile([
       { sheet: SHEETS.owners.name, data: [SHEETS.owners.headers] },
       {
         sheet: SHEETS.expenses.name,
-        data: [SHEETS.expenses.headers.slice(0, -4), [
+        data: [[
+          'Expense ID', 'Title', 'Description', 'Comment', 'Amount', 'Approved By', 'Requested By', 'Status',
+          'Attachment Name', 'Attachment File',
+        ], [
           'EXP-00071', 'Legacy expense', 'Legacy description', 'Legacy comment', 120, '',
-          '+15551000071', 'Pending', 'receipt.pdf', attachmentFile, 'Road', 'receipt.pdf',
-          attachmentFile, '2026-27',
+          '+15551000071', 'Pending', 'receipt.pdf', '123e4567-e89b-12d3-a456-426614174071.pdf',
         ]],
       },
       { sheet: SHEETS.maintenance.name, data: [SHEETS.maintenance.headers] },
@@ -1327,9 +1254,8 @@ test('migrates single-file Expense records when request fields are added', async
     const repository = new ExcelTreasuryRepository(filePath);
     await repository.initialize();
     const expense = (await repository.read()).expenses[0];
-    assert.equal(expense.attachmentFile, attachmentFile);
-    assert.equal(expense.attachmentFile2, '');
-    assert.equal(expense.expenseTypeDetails, '');
+    assert.equal('attachmentFile' in expense, false);
+    assert.equal('attachmentName' in expense, false);
     assert.equal(expense.paymentNumber, '');
     const workbook = await readExcelFile(filePath);
     assert.deepEqual(workbook.find((sheet) => sheet.sheet === SHEETS.expenses.name).data[0], SHEETS.expenses.headers);

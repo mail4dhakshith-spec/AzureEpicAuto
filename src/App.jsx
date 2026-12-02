@@ -10,6 +10,8 @@ import AuthScreen from './auth/AuthScreen.jsx';
 import { getApiUrl } from './apiUrl.js';
 import { buildMaintenanceWhatsAppMessage } from './maintenanceWhatsAppMessage.js';
 import { buildPhaseMaintenanceOverview, getCurrentFinancialQuarter } from './phaseMaintenanceOverview.js';
+import EvidenceUploader, { EvidenceCount } from './EvidenceUploader.jsx';
+import { EVIDENCE_MODULES, EVIDENCE_TYPES } from '../shared/evidenceModules.js';
 
 const API_URL = getApiUrl(window.location.hostname, import.meta.env.VITE_API_URL);
 const AUTH_STORAGE_KEY = 'ssn-treasury-session-v1';
@@ -30,16 +32,16 @@ const SEED = {
     { id: 'OWN-1046', name: 'Rohan Iyer', email: 'rohan.iyer@example.com', phone: '+91 98765 41025', bank: 'Kotak Mahindra', account: '•••• 2057', status: 'Active' },
   ],
   expenses: [
-    { id: 'EXP-24081', ownerId: 'OWN-1042', owner: 'Arun Mehta', category: 'Travel & lodging', description: 'Site visit · Pune', amount: 24800, submittedAt: '2026-10-28', dueDate: '2026-11-12', status: 'Pending', attachmentName: 'pune-travel.pdf' },
-    { id: 'EXP-24080', ownerId: 'OWN-1043', owner: 'Priya Nair', category: 'Office supplies', description: 'Printer and paper stock', amount: 12450, submittedAt: '2026-10-27', dueDate: '2026-11-10', status: 'Pending', attachmentName: 'invoice-771.pdf' },
-    { id: 'EXP-24079', ownerId: 'OWN-1044', owner: 'Dev Shah', category: 'Repairs & maintenance', description: 'Electrical repair · Block B', amount: 38600, submittedAt: '2026-10-25', dueDate: '2026-11-08', status: 'Approved', attachmentName: 'repair-bill.jpg' },
-    { id: 'EXP-24078', ownerId: 'OWN-1045', owner: 'Mira Kapoor', category: 'Professional fees', description: 'Quarterly audit support', amount: 52000, submittedAt: '2026-10-24', dueDate: '2026-11-06', status: 'Paid', attachmentName: 'audit-invoice.pdf' },
-    { id: 'EXP-24077', ownerId: 'OWN-1046', owner: 'Rohan Iyer', category: 'Utilities', description: 'Generator fuel · October', amount: 18900, submittedAt: '2026-10-22', dueDate: '2026-11-05', status: 'Paid', attachmentName: 'fuel-oct.pdf' },
-    { id: 'EXP-24076', ownerId: 'OWN-1042', owner: 'Arun Mehta', category: 'Travel & lodging', description: 'Board meeting · Mumbai', amount: 15600, submittedAt: '2026-10-20', dueDate: '2026-11-03', status: 'Rejected', attachmentName: 'travel-claim.pdf' },
+    { id: 'EXP-24081', ownerId: 'OWN-1042', owner: 'Arun Mehta', category: 'Travel & lodging', description: 'Site visit · Pune', amount: 24800, submittedAt: '2026-10-28', dueDate: '2026-11-12', status: 'Pending' },
+    { id: 'EXP-24080', ownerId: 'OWN-1043', owner: 'Priya Nair', category: 'Office supplies', description: 'Printer and paper stock', amount: 12450, submittedAt: '2026-10-27', dueDate: '2026-11-10', status: 'Pending' },
+    { id: 'EXP-24079', ownerId: 'OWN-1044', owner: 'Dev Shah', category: 'Repairs & maintenance', description: 'Electrical repair · Block B', amount: 38600, submittedAt: '2026-10-25', dueDate: '2026-11-08', status: 'Approved' },
+    { id: 'EXP-24078', ownerId: 'OWN-1045', owner: 'Mira Kapoor', category: 'Professional fees', description: 'Quarterly audit support', amount: 52000, submittedAt: '2026-10-24', dueDate: '2026-11-06', status: 'Paid' },
+    { id: 'EXP-24077', ownerId: 'OWN-1046', owner: 'Rohan Iyer', category: 'Utilities', description: 'Generator fuel · October', amount: 18900, submittedAt: '2026-10-22', dueDate: '2026-11-05', status: 'Paid' },
+    { id: 'EXP-24076', ownerId: 'OWN-1042', owner: 'Arun Mehta', category: 'Travel & lodging', description: 'Board meeting · Mumbai', amount: 15600, submittedAt: '2026-10-20', dueDate: '2026-11-03', status: 'Rejected' },
   ],
   payments: [
-    { id: 'PAY-18031', ownerId: 'OWN-1045', owner: 'Mira Kapoor', amount: 52000, date: '2026-10-30', method: 'Bank transfer', reference: 'NEFT-90412', attachmentName: 'receipt-90412.pdf' },
-    { id: 'PAY-18030', ownerId: 'OWN-1046', owner: 'Rohan Iyer', amount: 18900, date: '2026-10-29', method: 'UPI', reference: 'UPI-712804', attachmentName: 'upi-oct.png' },
+    { id: 'PAY-18031', ownerId: 'OWN-1045', owner: 'Mira Kapoor', amount: 52000, date: '2026-10-30', method: 'Bank transfer', reference: 'NEFT-90412' },
+    { id: 'PAY-18030', ownerId: 'OWN-1046', owner: 'Rohan Iyer', amount: 18900, date: '2026-10-29', method: 'UPI', reference: 'UPI-712804' },
     { id: 'PAY-18029', ownerId: 'OWN-1043', amount: 36000, date: '2026-10-25', method: 'Bank transfer', reference: 'NEFT-90176' },
   ],
 };
@@ -131,55 +133,6 @@ const OWNER_WORKSPACE_TOUR_STEPS = [
   { title: 'Collapse the sidebar', target: 'sidebar-toggle', description: 'Collapse or expand the sidebar on desktop. On mobile, use the menu button to open or close navigation.' },
   { title: 'Workspace breadcrumb', target: 'workspace-breadcrumb', description: 'The header identifies your current workspace and page.' },
 ];
-
-async function encodeEvidenceFile(file) {
-  const dataUrl = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result !== 'string') {
-        reject(new Error('The evidence file could not be read.'));
-        return;
-      }
-      resolve(reader.result);
-    };
-    reader.onerror = () => reject(new Error('The evidence file could not be read.'));
-    reader.readAsDataURL(file);
-  });
-  return {
-    originalName: file.name,
-    mediaType: file.type,
-    dataBase64: dataUrl.slice(dataUrl.indexOf(',') + 1),
-  };
-}
-
-function selectedUploadFiles(form, name) {
-  return form.getAll(name).filter((value) => value instanceof File && value.size > 0);
-}
-
-function validateUploadFiles(files, { required = false, maintenanceEvidence = false } = {}) {
-  if (files.length > 2) throw new Error('You can upload a maximum of 2 files.');
-  if (required && files.length === 0) throw new Error('Attach payment evidence before submitting.');
-  for (const file of files) {
-    const supportedType = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type);
-    const maxBytes = maintenanceEvidence && file.type !== 'application/pdf' ? 4 * 1024 * 1024 : 10 * 1024 * 1024;
-    if (!supportedType || file.size > maxBytes) {
-      throw new Error(maintenanceEvidence
-        ? 'Choose a PDF smaller than 10 MB or a JPEG, PNG, or WebP image smaller than 4 MB.'
-        : 'Choose a PDF, JPEG, PNG, or WebP attachment smaller than 10 MB.');
-    }
-  }
-}
-
-function uploadSelectionChanged(event, onFiles) {
-  const files = Array.from(event.target.files || []);
-  if (files.length > 2) {
-    event.target.value = '';
-    onFiles([]);
-    return false;
-  }
-  onFiles(files);
-  return true;
-}
 
 function readLocal() {
   try {
@@ -347,8 +300,6 @@ function TreasuryApp({ role, user, onSignOut }) {
   const [pendingPaymentTourPaymentId, setPendingPaymentTourPaymentId] = useState('');
   const [workspaceTourStep, setWorkspaceTourStep] = useState(-1);
   const [guidedTourPickerOpen, setGuidedTourPickerOpen] = useState(false);
-  const [selectedEvidence, setSelectedEvidence] = useState([]);
-  const [selectedExpenseAttachments, setSelectedExpenseAttachments] = useState([]);
   const [myMaintenancePayments, setMyMaintenancePayments] = useState(() => data.maintenance || []);
   const [myMaintenanceLoading, setMyMaintenanceLoading] = useState(['owner', 'admin'].includes(role) && Boolean(API_URL));
   const [quarter, setQuarter] = useState('All quarters');
@@ -373,9 +324,11 @@ function TreasuryApp({ role, user, onSignOut }) {
   const [profileSaving, setProfileSaving] = useState(false);
   const [passwordSaving, setPasswordSaving] = useState(false);
   const importRef = useRef(null);
-  const evidenceInputRef = useRef(null);
   const profileMenuRef = useRef(null);
   const workspaceMenuRef = useRef(null);
+  const expenseEvidenceRef = useRef(null);
+  const ownerEvidenceRef = useRef(null);
+  const maintenanceEvidenceRef = useRef(null);
   const demoMode = !API_URL;
   const driveMode = Boolean(API_URL && DATABASE_GOOGLE_SHEET_URL);
   const displayName = myProfile?.name || user.user_metadata?.full_name || user.user_metadata?.name || user.phone || 'Treasury user';
@@ -558,7 +511,6 @@ function TreasuryApp({ role, user, onSignOut }) {
     setPendingPaymentTourStep(-1);
     setModal('');
     setEditingMaintenance(null);
-    setSelectedEvidence([]);
     setEditingOwner(null);
     setEditingExpense(null);
     setSelectedOwner(null);
@@ -731,7 +683,6 @@ function TreasuryApp({ role, user, onSignOut }) {
     else if (window.matchMedia('(max-width: 900px)').matches) setMobileNav(true);
     if (index === 1 && editingMaintenance) {
       setEditingMaintenance(null);
-      setSelectedEvidence([]);
     }
     setPendingPaymentTourStep(index);
   }
@@ -758,7 +709,6 @@ function TreasuryApp({ role, user, onSignOut }) {
   function openExpenseEditor(expense = null) {
     setEditingExpense(expense);
     setExpenseTypeSelection(expense?.expenseType || '');
-    setSelectedExpenseAttachments([]);
     setModal('expense');
   }
 
@@ -798,20 +748,22 @@ function TreasuryApp({ role, user, onSignOut }) {
     }
   }
 
-  async function saveRecord(action, payload, update) {
+  async function saveRecord(action, payload, update, afterSave) {
     setBusy(true);
     try {
       const result = demoMode ? null : await request(action, payload);
       setData((current) => update(current, result));
+      if (afterSave) await afterSave(result);
       setModal('');
-      if (action === 'createExpense' || action === 'updateExpense') setSelectedExpenseAttachments([]);
       if (action === 'createExpense' || action === 'updateExpense') {
         setEditingExpense(null);
         setExpenseTypeSelection('');
       }
       notify(demoMode ? 'Saved in this browser.' : 'Saved to the Excel workbook.');
+      return result;
     } catch (error) {
       notify(error.message || 'The record could not be saved.');
+      return null;
     } finally {
       setBusy(false);
     }
@@ -820,7 +772,6 @@ function TreasuryApp({ role, user, onSignOut }) {
   async function submitExpense(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const files = selectedUploadFiles(form, 'attachments');
     const ownerId = String(user.id || '');
     const owner = data.owners.find((item) => item.id === ownerId);
     if (!owner) {
@@ -836,12 +787,9 @@ function TreasuryApp({ role, user, onSignOut }) {
     const isEditing = Boolean(editingExpense?.id);
     setBusy(true);
     try {
-      validateUploadFiles(files);
-      const attachments = await Promise.all(files.map(encodeEvidenceFile));
-      await saveRecord(isEditing ? 'updateExpense' : 'createExpense', {
+      const saved = await saveRecord(isEditing ? 'updateExpense' : 'createExpense', {
         ...(isEditing ? { id: editingExpense.id } : {}),
         expense,
-        attachments,
       }, (current, result) => {
         const savedExpense = result?.expense || { ...(editingExpense || {}), ...expense };
         return {
@@ -850,9 +798,21 @@ function TreasuryApp({ role, user, onSignOut }) {
             ? current.expenses.map((item) => item.id === editingExpense.id ? savedExpense : item)
             : [savedExpense, ...current.expenses],
         };
+      }, async (result) => {
+        const savedExpense = result?.expense || { ...(editingExpense || {}), ...expense };
+        if (!demoMode && savedExpense.id) {
+          setEditingExpense(savedExpense);
+          try {
+            await expenseEvidenceRef.current?.uploadPending(savedExpense.id);
+          } catch (error) {
+            throw new Error(`Request saved, but evidence upload failed: ${error.message}`);
+          }
+        }
+        if (savedExpense.id) setSelectedExpense(savedExpense);
       });
+      if (saved?.expense) setSelectedExpense(saved.expense);
     } catch (error) {
-      notify(error.message || 'The attachment could not be read.');
+      notify(error.message || 'The expense could not be saved.');
     } finally {
       setBusy(false);
     }
@@ -869,24 +829,35 @@ function TreasuryApp({ role, user, onSignOut }) {
     };
     const updating = Boolean(editingOwner);
     const { password, ...ownerDetails } = owner;
-    saveRecord(updating ? 'updateOwner' : 'createOwner', { id: editingOwner?.id, owner }, (current, result) => ({
+    const saved = await saveRecord(updating ? 'updateOwner' : 'createOwner', { id: editingOwner?.id, owner }, (current, result) => ({
       ...current,
       owners: updating
         ? current.owners.map((item) => item.id === editingOwner.id ? result?.owner || { ...editingOwner, ...ownerDetails } : item)
         : [result?.owner || ownerDetails, ...current.owners],
-    }));
-    setEditingOwner(null);
+    }), async (result) => {
+      const savedOwner = result?.owner || { ...(editingOwner || {}), ...ownerDetails };
+      if (!demoMode && savedOwner.id) {
+        setEditingOwner(savedOwner);
+        try {
+          await ownerEvidenceRef.current?.uploadPending(savedOwner.id);
+        } catch (error) {
+          throw new Error(`Owner saved, but evidence upload failed: ${error.message}`);
+        }
+      }
+    });
+    if (demoMode || saved) setEditingOwner(null);
   }
 
-  async function updateExpenseStatus(expense, status, evidenceFiles = []) {
+  async function updateExpenseStatus(expense, status) {
     const updated = { ...expense, status };
+    setSelectedExpense(null);
     setBusy(true);
     try {
-      const result = demoMode ? null : await request('updateExpenseStatus', { id: expense.id, status, evidenceFiles });
+      const result = demoMode ? null : await request('updateExpenseStatus', { id: expense.id, status });
       setData((current) => ({ ...current, expenses: current.expenses.map((item) => item.id === expense.id ? result?.expense || updated : item) }));
-      setSelectedExpense(null);
       notify(demoMode ? `Request ${status.toLowerCase()} in this browser.` : `Request ${status.toLowerCase()}.`);
     } catch (error) {
+      setSelectedExpense((current) => current || expense);
       notify(error.message || 'The request could not be updated.');
     } finally {
       setBusy(false);
@@ -962,33 +933,16 @@ function TreasuryApp({ role, user, onSignOut }) {
   }
 
   function openMaintenanceEditor(payment) {
-    setSelectedEvidence([]);
     setEditingMaintenance(payment);
     if (isMyAccountWorkspace && pendingPaymentTourStep === 1) setPendingPaymentTourPaymentId(payment.id);
-  }
-
-  function changeEvidenceSelection(event) {
-    if (!uploadSelectionChanged(event, setSelectedEvidence)) notify('You can upload a maximum of 2 files.');
-  }
-
-  function removeEvidenceSelection(index) {
-    const remaining = selectedEvidence.filter((_, fileIndex) => fileIndex !== index);
-    const input = evidenceInputRef.current;
-    if (input) {
-      const transfer = new DataTransfer();
-      remaining.forEach((file) => transfer.items.add(file));
-      input.files = transfer.files;
-    }
-    setSelectedEvidence(remaining);
   }
 
   async function submitMaintenanceDetails(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const files = selectedUploadFiles(form, 'evidence');
     setBusy(true);
     try {
-      validateUploadFiles(files, { required: true, maintenanceEvidence: true });
+      await maintenanceEvidenceRef.current?.uploadPending(editingMaintenance.id);
       const result = await request('updateOwnerMaintenanceDetails', {
         title: editingMaintenance.title,
         quarter: editingMaintenance.quarter,
@@ -997,7 +951,6 @@ function TreasuryApp({ role, user, onSignOut }) {
         paidAmount: form.get('paidAmount'),
         reference: form.get('reference'),
         remarks: form.get('remarks'),
-        evidenceFiles: await Promise.all(files.map(encodeEvidenceFile)),
       });
       setData((current) => {
         const maintenance = current.maintenance.map((item) => item.id === result.payment.id ? result.payment : item);
@@ -1005,7 +958,6 @@ function TreasuryApp({ role, user, onSignOut }) {
       });
       setMyMaintenancePayments((current) => current.map((item) => item.id === result.payment.id ? result.payment : item));
       setEditingMaintenance(null);
-      setSelectedEvidence([]);
       if (isMyAccountWorkspace && pendingPaymentTourStep >= 0) setPendingPaymentTourStep(7);
       notify('Payment evidence submitted for Admin approval.');
     } catch (error) {
@@ -1018,10 +970,9 @@ function TreasuryApp({ role, user, onSignOut }) {
   async function submitAdminMaintenanceDetails(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const files = selectedUploadFiles(form, 'evidence');
     setBusy(true);
     try {
-      validateUploadFiles(files, { maintenanceEvidence: true });
+      await maintenanceEvidenceRef.current?.uploadPending(editingMaintenance.id);
       const result = await request('updateAdminMaintenanceDetails', {
         ownerId: editingMaintenance.ownerId,
         title: editingMaintenance.title,
@@ -1031,14 +982,12 @@ function TreasuryApp({ role, user, onSignOut }) {
         paidAmount: form.get('paidAmount'),
         reference: form.get('reference'),
         remarks: form.get('remarks'),
-        evidenceFiles: await Promise.all(files.map(encodeEvidenceFile)),
       });
       setData((current) => {
         const maintenance = current.maintenance.map((item) => item.id === result.payment.id ? result.payment : item);
         return { ...current, maintenance, payments: maintenance };
       });
       setEditingMaintenance(null);
-      setSelectedEvidence([]);
       notify('Payment details and evidence saved; status changed to Paid.');
     } catch (error) {
       notify(error.message || 'Payment details could not be saved.');
@@ -1239,7 +1188,7 @@ function TreasuryApp({ role, user, onSignOut }) {
 
       <input ref={importRef} className="visually-hidden" type="file" accept=".xlsx" onChange={importOwners} />
       {notice && <div className="toast" role="status"><CheckCircle2 size={17} />{notice}<button className="toast-close" aria-label="Dismiss" onClick={() => setNotice('')}><X size={15} /></button></div>}
-      {modal && <Modal title={modal === 'expense' ? (editingExpense ? 'Edit expense request' : 'New expense request') : modal === 'maintenance' ? 'Generate quarterly maintenance' : editingOwner ? 'Edit owner details' : 'Add owner details'} onClose={() => { setModal(''); setEditingOwner(null); setEditingExpense(null); setExpenseTypeSelection(''); setSelectedMaintenancePhase(''); setSelectedMaintenanceOwnerId(''); setSelectedExpenseAttachments([]); }}>
+      {modal && <Modal title={modal === 'expense' ? (editingExpense ? 'Edit expense request' : 'New expense request') : modal === 'maintenance' ? 'Generate quarterly maintenance' : editingOwner ? 'Edit owner details' : 'Add owner details'} onClose={() => { setModal(''); setEditingOwner(null); setEditingExpense(null); setExpenseTypeSelection(''); setSelectedMaintenancePhase(''); setSelectedMaintenanceOwnerId(''); }}>
         {modal === 'expense' && <form className="record-form" onSubmit={submitExpense}>
           <p className="form-intro">{editingExpense ? 'Update this pending expense request.' : 'Create an expense request for Admin review.'}</p>
           <div className="form-grid">
@@ -1254,9 +1203,8 @@ function TreasuryApp({ role, user, onSignOut }) {
           <label>Title<input name="title" defaultValue={editingExpense?.title || ''} maxLength="120" placeholder="Expense title" required /></label>
           <label>Description<textarea name="description" rows="3" defaultValue={editingExpense?.description || ''} maxLength="1000" placeholder="Describe the expense" /></label>
           <label>Comment<textarea name="comment" rows="2" defaultValue={editingExpense?.comment || ''} maxLength="1000" placeholder="Additional details" /></label>
-          {(editingExpense?.attachmentFile || editingExpense?.attachmentFile2) && <div className="evidence-hint">Current attachments: <span className="attachment-list">{[{ filename: editingExpense.attachmentFile || editingExpense.evidenceFile, name: editingExpense.attachmentName || editingExpense.evidenceName }, { filename: editingExpense.attachmentFile2, name: editingExpense.attachmentName2 }].filter((file) => file.filename).map((file) => <ExpenseAttachmentLink key={file.filename} filename={file.filename} originalName={file.name} />)}</span><br />Selecting new files replaces the current attachments.</div>}
-          <label className="expense-attachment-field">Attachments (optional)<span><Paperclip size={15} /><input name="attachments" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" onChange={(event) => { const files = Array.from(event.target.files || []); if (files.length > 2) { event.target.value = ''; setSelectedExpenseAttachments([]); notify('You can upload a maximum of 2 files.'); } else setSelectedExpenseAttachments(files); }} /><small>Up to 2 PDF, JPG, PNG, or WebP files; 10 MB each</small></span>{selectedExpenseAttachments.map((file) => <small key={`${file.name}-${file.lastModified}`}>{file.name} · {(file.size / 1024).toFixed(1)} KB</small>)}</label>
-          <div className="form-footer"><span><ShieldCheck size={15} /> Saved to Expense Details</span><button className="button button-primary" disabled={busy}><Plus size={16} /> {editingExpense ? 'Save changes' : 'Submit request'}</button></div>
+          <EvidenceUploader ref={expenseEvidenceRef} moduleName={EVIDENCE_MODULES.EXPENSE} referenceId={editingExpense?.id || ''} deferUpload maxFiles={2} />
+          <div className="form-footer"><span><ShieldCheck size={15} /> Evidence uploads when you submit</span><button className="button button-primary" disabled={busy}><Plus size={16} /> {editingExpense ? 'Save changes' : 'Submit request'}</button></div>
         </form>}
         {modal === 'maintenance' && <form className="record-form" onSubmit={generateQuarterlyMaintenance}><p className="form-intro">Create one pending record for the selected user.</p><label>Phase<select name="phase" value={selectedMaintenancePhase} onChange={(event) => { setSelectedMaintenancePhase(event.target.value); setSelectedMaintenanceOwnerId(''); }} required><option value="" disabled>Select a phase</option>{['Phase 1', 'Phase 2', 'Phase 3'].map((phase) => <option key={phase}>{phase}</option>)}</select></label><label>User<select name="ownerId" value={selectedMaintenanceOwnerId} onChange={(event) => setSelectedMaintenanceOwnerId(event.target.value)} disabled={!selectedMaintenancePhase} required><option value="" disabled>Select a user</option>{data.owners.filter((owner) => owner.phase === selectedMaintenancePhase).map((owner) => <option key={owner.id} value={owner.id}>{owner.name} · {owner.username}</option>)}</select></label><label>Plot number<input value={data.owners.find((owner) => owner.id === selectedMaintenanceOwnerId)?.plotNumber || ''} placeholder="Selected user's plot" readOnly /></label><div className="form-grid"><label>Financial Year<select name="financialYear" defaultValue={selectedFinancialYear}>{financialYearOptions().map((item) => <option key={item} value={item}>FY {item}</option>)}</select></label><label>Quarter<select name="quarter" defaultValue="Q1">{QUARTERS.map((item) => <option key={item}>{item}</option>)}</select></label><label>Financial year<input name="financialYear" defaultValue={financialYear()} pattern="[0-9]{4}-[0-9]{2}" required /></label></div><div className="maintenance-total-note">Quarterly amount per house <strong>{money(QUARTERLY_MAINTENANCE_AMOUNT)}</strong></div><div className="form-footer"><span><ShieldCheck size={15} /> Existing user-quarter records are skipped</span><button className="button button-primary" disabled={busy || !selectedMaintenanceOwnerId}><Plus size={16} /> Generate record</button></div></form>}
         {modal === 'owner' && <form className="record-form" onSubmit={submitOwner}>
@@ -1271,10 +1219,11 @@ function TreasuryApp({ role, user, onSignOut }) {
           <div className="form-grid"><label>Secondary mobile<input name="secondaryMobileNumber" type="tel" defaultValue={editingOwner?.secondaryPhone || ''} /></label><label>Secondary email<input name="secondaryEmail" type="email" defaultValue={editingOwner?.secondaryEmail || ''} /></label></div>
           <label>Move-In Date<input name="moveInDate" type="date" defaultValue={editingOwner?.moveInDate || ''} required /></label>
           <label>Password<input name="password" type="password" autoComplete="new-password" minLength="12" maxLength="256" required={!editingOwner} placeholder={editingOwner ? 'Leave blank to keep current password' : 'At least 12 characters'} /></label>
+          <EvidenceUploader ref={ownerEvidenceRef} moduleName={EVIDENCE_MODULES.OWNER} referenceId={editingOwner?.id || ''} deferUpload maxFiles={2} />
           <div className="form-footer"><span><ShieldCheck size={15} /> Password is saved directly in the Excel database</span><button className="button button-primary" disabled={busy}><Plus size={16} /> {editingOwner ? 'Save changes' : 'Add owner'}</button></div>
         </form>}
       </Modal>}
-      {editingMaintenance && <Modal title={!isMyAccountWorkspace ? 'Edit maintenance payment' : 'Submit maintenance payment'} onClose={() => { setEditingMaintenance(null); setSelectedEvidence([]); }}>
+      {editingMaintenance && <Modal title={!isMyAccountWorkspace ? 'Edit maintenance payment' : 'Submit maintenance payment'} onClose={() => { setEditingMaintenance(null); }}>
         <div className="maintenance-detail-panel" data-tour-target="payment-summary">
           <div className="detail-grid">
             <span>Financial year</span><strong>{editingMaintenance.financialYear || 'Unassigned'}</strong>
@@ -1283,10 +1232,6 @@ function TreasuryApp({ role, user, onSignOut }) {
             <span>Maintenance amount</span><strong>{money(editingMaintenance.paymentAmount ?? editingMaintenance.amount)}</strong>
             <span>Status</span><strong><StatusPill status={editingMaintenance.status} /></strong>
           </div>
-          {(editingMaintenance.evidenceFile || editingMaintenance.evidenceFile2) && <div className="maintenance-existing-evidence">
-            <strong>Previous evidence</strong>
-            {[{ filename: editingMaintenance.evidenceFile, name: editingMaintenance.evidenceName }, { filename: editingMaintenance.evidenceFile2, name: editingMaintenance.evidenceName2 }].filter((file) => file.filename).map((file) => <EvidencePreview key={file.filename} filename={file.filename} name={file.name} />)}
-          </div>}
           {!isMyAccountWorkspace && editingMaintenance.status !== 'Paid'
             ? <form className="record-form maintenance-submission-form" onSubmit={submitAdminMaintenanceDetails}>
               <p className="form-intro">Update this payment record. Saving these details will mark the payment as Paid.</p>
@@ -1297,9 +1242,8 @@ function TreasuryApp({ role, user, onSignOut }) {
               <label>Payment method<select name="paymentMethod" defaultValue={editingMaintenance.paymentMethod || ''} required><option value="" disabled>Select method</option><option>UPI</option><option>Bank transfer</option><option>Cash</option><option>Other</option></select></label>
               <label>Transaction reference<input name="reference" maxLength="120" defaultValue={editingMaintenance.reference || ''} placeholder="Optional reference number" /></label>
               <label>Remarks<textarea name="remarks" rows="2" maxLength="500" defaultValue={editingMaintenance.remarks || ''} placeholder="Optional note" /></label>
-              <label>Payment evidence<input ref={evidenceInputRef} name="evidence" type="file" multiple accept=".jpg,.jpeg,.png,.pdf,.webp,image/jpeg,image/png,application/pdf,image/webp" required={!editingMaintenance.evidenceFile && !editingMaintenance.evidenceFile2} onChange={changeEvidenceSelection} /></label>
-              {selectedEvidence.map((file, index) => <EvidenceFilePreview key={`${file.name}-${file.lastModified}`} file={file} onRemove={() => removeEvidenceSelection(index)} />)}
-              <div className="evidence-hint">Up to 2 files. JPG, PNG, or WebP up to 4 MB each; PDF up to 10 MB each. Selecting new evidence replaces saved evidence. Paid amount must cover the full maintenance amount.</div>
+              <div data-tour-target="payment-upload"><EvidenceUploader ref={maintenanceEvidenceRef} moduleName={EVIDENCE_MODULES.MAINTENANCE} referenceId={editingMaintenance.id} evidenceType={EVIDENCE_TYPES.PAYMENT} deferUpload maxFiles={2} /></div>
+              <div className="evidence-hint">Evidence uploads when you save. Paid amount must cover the full maintenance amount.</div>
               <div className="form-footer"><span><ShieldCheck size={15} /> Saved to the maintenance record</span><button className="button button-primary" disabled={busy}><Check size={15} /> Save &amp; mark Paid</button></div>
             </form>
             : isMyAccountWorkspace && ['Pending', 'Rejected'].includes(editingMaintenance.status)
@@ -1314,20 +1258,19 @@ function TreasuryApp({ role, user, onSignOut }) {
               </div>
               <label>Transaction reference<input name="reference" maxLength="120" defaultValue={editingMaintenance.reference || ''} placeholder="Optional reference number" /></label>
               <label>Remarks<textarea name="remarks" rows="2" maxLength="500" defaultValue={editingMaintenance.remarks || ''} placeholder="Optional note for Admin" /></label>
-              <label data-tour-target="payment-upload">Payment evidence<input ref={evidenceInputRef} name="evidence" type="file" multiple accept=".jpg,.jpeg,.png,.pdf,.webp,image/jpeg,image/png,application/pdf,image/webp" required onChange={changeEvidenceSelection} /></label>
-              {selectedEvidence.map((file, index) => <EvidenceFilePreview key={`${file.name}-${file.lastModified}`} file={file} onRemove={() => removeEvidenceSelection(index)} />)}
-              <div className="evidence-hint">Up to 2 files. JPG, PNG, or WebP up to 4 MB each; PDF up to 10 MB each. Paid amount must cover the full maintenance amount.</div>
+              <div data-tour-target="payment-upload"><EvidenceUploader ref={maintenanceEvidenceRef} moduleName={EVIDENCE_MODULES.MAINTENANCE} referenceId={editingMaintenance.id} evidenceType={EVIDENCE_TYPES.PAYMENT} deferUpload maxFiles={2} /></div>
+              <div className="evidence-hint">Evidence uploads when you submit. Paid amount must cover the full maintenance amount.</div>
               <div className="form-footer"><span><ShieldCheck size={15} /> Evidence is private to you and Admin</span><button data-tour-target="payment-submit" className="button button-primary" disabled={busy}><Paperclip size={15} /> Submit Evidence</button></div>
             </form>
-            : <p className={`maintenance-review-note ${editingMaintenance.status === 'Pending Approval' ? 'waiting' : ''}`}>
+            : <><div data-tour-target="payment-upload"><EvidenceUploader moduleName={EVIDENCE_MODULES.MAINTENANCE} referenceId={editingMaintenance.id} evidenceType={EVIDENCE_TYPES.PAYMENT} readOnly maxFiles={2} /></div><p className={`maintenance-review-note ${editingMaintenance.status === 'Pending Approval' ? 'waiting' : ''}`}>
               {editingMaintenance.status === 'Pending Approval'
                 ? 'Your evidence is awaiting Admin approval. Duplicate submissions are disabled.'
                 : 'This payment is read-only. Only pending or rejected records can be submitted.'}
-            </p>}
+            </p></>}
         </div>
       </Modal>}
       {selectedOwner && <Modal title="Owner details" onClose={() => setSelectedOwner(null)}><OwnerDetail owner={selectedOwner} maintenance={(data.maintenance || []).filter((payment) => payment.ownerId === selectedOwner.id)} viewOnly={role === 'owner'} onEdit={() => { setEditingOwner(selectedOwner); setSelectedOwner(null); setModal('owner'); }} onDelete={deleteOwner} /></Modal>}
-      {selectedExpense && <Modal title="Expense request" onClose={() => setSelectedExpense(null)}><ExpenseDetail expense={selectedExpense} canReview={role === 'admin'} onEdit={() => { setSelectedExpense(null); openExpenseEditor(selectedExpense); }} onUpdate={updateExpenseStatus} onPay={role === 'admin' ? (evidenceFiles) => updateExpenseStatus(selectedExpense, 'Paid', evidenceFiles) : null} onDelete={deleteExpense} busy={busy} /></Modal>}
+      {selectedExpense && <Modal title="Expense request" onClose={() => setSelectedExpense(null)}><ExpenseDetail expense={selectedExpense} canReview={role === 'admin'} canEditEvidence={role === 'admin' || selectedExpense.status === 'Pending'} onEdit={() => { setSelectedExpense(null); openExpenseEditor(selectedExpense); }} onUpdate={updateExpenseStatus} onDelete={deleteExpense} busy={busy} /></Modal>}
       {guidedTourPickerOpen && <div className="guided-tour-picker-backdrop">
         <section className="guided-tour-picker" role="dialog" aria-modal="true" aria-labelledby="guided-tour-picker-title">
           <button type="button" className="icon-button guided-tour-picker-close" aria-label="Close tour selection" onClick={() => setGuidedTourPickerOpen(false)}><X size={18} /></button>
@@ -1841,7 +1784,7 @@ function IncomePage({ role, selectedFinancialYear, setSelectedFinancialYear }) {
   const [statusFilter, setStatusFilter] = useState('All');
   const [busy, setBusy] = useState(false);
   const [modalIncome, setModalIncome] = useState(null);
-  const [selectedIncomeEvidence, setSelectedIncomeEvidence] = useState([]);
+  const incomeEvidenceRef = useRef(null);
 
   async function refresh() {
     const result = await request('getIncome', { financialYear: selectedFinancialYear });
@@ -1858,13 +1801,11 @@ function IncomePage({ role, selectedFinancialYear, setSelectedFinancialYear }) {
     setBusy(true);
     try {
       const record = { title: form.get('title'), description: form.get('description'), amount: form.get('amount'), financialYear: form.get('financialYear'), quarter: form.get('quarter'), comments: form.get('comments') };
-      const files = selectedUploadFiles(form, 'attachments');
-      validateUploadFiles(files);
-      const attachments = await Promise.all(files.map(encodeEvidenceFile));
-      await request(editingExistingIncome ? 'updateIncome' : 'createIncome', editingExistingIncome ? { id: incomeId, income: record, attachments } : { income: record, attachments });
+      const saved = await request(editingExistingIncome ? 'updateIncome' : 'createIncome', editingExistingIncome ? { id: incomeId, income: record } : { income: record });
+      setModalIncome(saved.income);
+      await incomeEvidenceRef.current?.uploadPending(saved.income.id);
       await refresh();
-      setModalIncome(null);
-      setSelectedIncomeEvidence([]);
+      setModalIncome(saved.income);
     } catch (error) {
       window.alert(error.message || 'Income could not be saved.');
     } finally {
@@ -1896,26 +1837,21 @@ function IncomePage({ role, selectedFinancialYear, setSelectedFinancialYear }) {
       <select className="select-compact" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option>All</option><option>Pending</option><option>Approved</option><option>Rejected</option></select>
     </ListToolbar>
     <div className="panel listing-panel"><div className="table-wrap"><table className="data-table"><thead><tr><th>TITLE</th><th>FINANCIAL YEAR</th><th>QUARTER</th><th>DESCRIPTION</th><th>INCOME AMOUNT</th><th>NOTES</th><th>EVIDENCE</th><th>REQUESTED BY</th><th>STATUS</th><th>APPROVED BY</th><th>ACTIONS</th></tr></thead>
-      <tbody>{visible.map((item) => <tr key={item.id}><td><span className="activity-name"><strong>{item.title}</strong><small>{item.id}</small></span></td><td>{item.financialYear || 'Unassigned'}</td><td>{item.quarter || '—'}</td><td>{item.description || '—'}</td><td className="amount-cell">{money(item.amount)}</td><td>{item.comments || '—'}</td><td><div className="attachment-list">{[{ filename: item.evidenceFile, name: item.evidenceName }, { filename: item.evidenceFile2, name: item.evidenceName2 }].filter((file) => file.filename).map((file) => <IncomeAttachmentLink key={file.filename} filename={file.filename} originalName={file.name} />)}</div>{!item.evidenceFile && !item.evidenceFile2 ? '—' : null}</td><td>{item.requestedBy || '—'}</td><td><StatusPill status={item.status} /></td><td><span className="activity-name"><span>{item.approvedBy || '—'}</span>{item.approvalComments && <small>{item.approvalComments}</small>}</span></td><td>{role === 'admin' && item.status === 'Pending' ? <div className="row-actions"><button className="button button-quiet" type="button" disabled={busy} onClick={() => updateStatus(item, 'Approved')}>Approve</button><button className="button button-quiet button-danger" type="button" disabled={busy} onClick={() => updateStatus(item, 'Rejected')}>Reject</button></div> : item.status === 'Pending' ? <button className="icon-button row-menu" type="button" title="Edit pending income" aria-label="Edit pending income" onClick={() => setModalIncome(item)}><Pencil size={15} /></button> : null}</td></tr>)}</tbody>
+      <tbody>{visible.map((item) => <tr key={item.id}><td><span className="activity-name"><strong>{item.title}</strong><small>{item.id}</small></span></td><td>{item.financialYear || 'Unassigned'}</td><td>{item.quarter || '—'}</td><td>{item.description || '—'}</td><td className="amount-cell">{money(item.amount)}</td><td>{item.comments || '—'}</td><td><EvidenceCount moduleName={EVIDENCE_MODULES.INCOME} referenceId={item.id} /></td><td>{item.requestedBy || '—'}</td><td><StatusPill status={item.status} /></td><td><span className="activity-name"><span>{item.approvedBy || '—'}</span>{item.approvalComments && <small>{item.approvalComments}</small>}</span></td><td><div className="row-actions">{role === 'admin' && item.status === 'Pending' && <><button className="button button-quiet" type="button" disabled={busy} onClick={() => updateStatus(item, 'Approved')}>Approve</button><button className="button button-quiet button-danger" type="button" disabled={busy} onClick={() => updateStatus(item, 'Rejected')}>Reject</button></>}{role === 'admin' ? <button className="icon-button row-menu" type="button" title="Manage income evidence" aria-label="Manage income evidence" onClick={() => setModalIncome(item)}><Paperclip size={15} /></button> : item.status === 'Pending' ? <button className="icon-button row-menu" type="button" title="Edit pending income" aria-label="Edit pending income" onClick={() => setModalIncome(item)}><Pencil size={15} /></button> : null}</div></td></tr>)}</tbody>
     </table>{visible.length === 0 && <EmptyState text="No income records match these filters." />}</div></div>
-    {modalIncome && <Modal title={modalIncome.id ? 'Edit pending income' : 'Create income'} onClose={() => { setModalIncome(null); setSelectedIncomeEvidence([]); }}><form className="record-form" onSubmit={saveIncome}><label>Title<input name="title" defaultValue={modalIncome.title || ''} maxLength="120" required /></label><div className="form-grid"><label>Income Amount ({CURRENCY})<input name="amount" type="number" min="0.01" step="0.01" defaultValue={modalIncome.amount || ''} required /></label><label>Financial Year<select name="financialYear" defaultValue={modalIncome.financialYear || selectedFinancialYear}>{financialYearOptions().map((item) => <option key={item}>{item}</option>)}</select></label></div><label>Quarter<select name="quarter" defaultValue={modalIncome.quarter || (modalIncome.incomeDate ? quarterFor(modalIncome.incomeDate) : 'Q1')}>{QUARTERS.map((quarter) => <option key={quarter} value={quarter}>{quarter}</option>)}</select></label><label>Description<textarea name="description" rows="3" defaultValue={modalIncome.description || ''} /></label><label>Notes<textarea name="comments" rows="2" defaultValue={modalIncome.comments || ''} /></label><label className="expense-attachment-field">Evidence (upload file)<span><Paperclip size={15} /><input name="attachments" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" onChange={(event) => { const files = Array.from(event.target.files || []); if (files.length > 2) { event.target.value = ''; setSelectedIncomeEvidence([]); window.alert('You can upload a maximum of 2 files.'); } else setSelectedIncomeEvidence(files); }} /><small>Up to 2 PDF, JPG, PNG, or WebP files; 10 MB each</small></span>{selectedIncomeEvidence.map((file) => <small key={`${file.name}-${file.lastModified}`}>{file.name} · {(file.size / 1024).toFixed(1)} KB</small>)}</label>{(modalIncome.evidenceFile || modalIncome.evidenceFile2) && <div className="evidence-hint">Current evidence: <span className="attachment-list">{[{ filename: modalIncome.evidenceFile, name: modalIncome.evidenceName }, { filename: modalIncome.evidenceFile2, name: modalIncome.evidenceName2 }].filter((file) => file.filename).map((file) => <IncomeAttachmentLink key={file.filename} filename={file.filename} originalName={file.name} />)}</span><br />Selecting new files replaces the current evidence.</div>}<div className="form-footer"><span>New records start Pending</span><button className="button button-primary" type="submit" disabled={busy}>{modalIncome.id ? 'Save changes' : 'Submit income'}</button></div></form></Modal>}
+    {modalIncome && <Modal title={modalIncome.id ? 'Income record' : 'Create income'} onClose={() => setModalIncome(null)}>
+      {(!modalIncome.id || modalIncome.status === 'Pending') && <form className="record-form" onSubmit={saveIncome}>
+        <label>Title<input name="title" defaultValue={modalIncome.title || ''} maxLength="120" required /></label>
+        <div className="form-grid"><label>Income Amount ({CURRENCY})<input name="amount" type="number" min="0.01" step="0.01" defaultValue={modalIncome.amount || ''} required /></label><label>Financial Year<select name="financialYear" defaultValue={modalIncome.financialYear || selectedFinancialYear}>{financialYearOptions().map((item) => <option key={item}>{item}</option>)}</select></label></div>
+        <label>Quarter<select name="quarter" defaultValue={modalIncome.quarter || (modalIncome.incomeDate ? quarterFor(modalIncome.incomeDate) : 'Q1')}>{QUARTERS.map((quarter) => <option key={quarter} value={quarter}>{quarter}</option>)}</select></label>
+        <label>Description<textarea name="description" rows="3" defaultValue={modalIncome.description || ''} /></label>
+        <label>Notes<textarea name="comments" rows="2" defaultValue={modalIncome.comments || ''} /></label>
+        <EvidenceUploader ref={incomeEvidenceRef} moduleName={EVIDENCE_MODULES.INCOME} referenceId={modalIncome.id || ''} deferUpload maxFiles={2} readOnly={role !== 'admin' && modalIncome.status !== 'Pending'} />
+        <div className="form-footer"><span>{modalIncome.id ? 'Update pending income details' : 'New records start Pending'}</span><button className="button button-primary" type="submit" disabled={busy}>{modalIncome.id ? 'Save changes' : 'Submit income'}</button></div>
+      </form>}
+      {modalIncome.id && modalIncome.status !== 'Pending' && <EvidenceUploader moduleName={EVIDENCE_MODULES.INCOME} referenceId={modalIncome.id} readOnly={role !== 'admin'} maxFiles={2} />}
+    </Modal>}
   </>;
-}
-
-function IncomeAttachmentLink({ filename, originalName }) {
-  const [url, setUrl] = useState('');
-  useEffect(() => {
-    let active = true;
-    let objectUrl = '';
-    const session = readSession();
-    if (!session?.access_token || !filename) return undefined;
-    fetch(`${API_URL}/income/attachments/${encodeURIComponent(filename)}`, { headers: { Authorization: `Bearer ${session.access_token}` } })
-      .then((response) => { if (!response.ok) throw new Error('Attachment unavailable'); return response.blob(); })
-      .then((blob) => { objectUrl = URL.createObjectURL(blob); if (active) setUrl(objectUrl); else URL.revokeObjectURL(objectUrl); })
-      .catch(() => { if (active) setUrl(''); });
-    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [filename]);
-  return url ? <a className="attachment-link" href={url} download={originalName || filename} target="_blank" rel="noreferrer">View evidence</a> : <span className="evidence-hint">Loading evidence...</span>;
 }
 
 function ExpensesPage({ expenses, query, setQuery, selectedFinancialYear, setSelectedFinancialYear, onNew, onSelect, canDelete, onDelete, initialFilter = 'All requests' }) {
@@ -1928,10 +1864,10 @@ function ExpensesPage({ expenses, query, setQuery, selectedFinancialYear, setSel
     <div className="list-summary"><div><strong>{expenses.length}</strong><span> requests</span><i /><strong>{expenses.filter((item) => item.status === 'Pending').length}</strong><span> need review</span></div><button className="button button-quiet" onClick={() => setFilter(filter === 'All requests' ? 'Pending' : 'All requests')}><Filter size={15} /> {filter}</button></div>
     <ListToolbar query={query} setQuery={setQuery} placeholder="Search title, requester..."><FinancialYearSelect value={selectedFinancialYear} onChange={setSelectedFinancialYear} /></ListToolbar>
     <div className="panel listing-panel"><div className="table-wrap"><table className="data-table">
-      <thead><tr><th>EXPENSE</th><th>FINANCIAL YEAR</th><th>REQUESTED BY</th><th>AMOUNT</th><th>STATUS</th><th>APPROVED BY</th><th />{canDelete && <th>ACTIONS</th>}</tr></thead>
+      <thead><tr><th>EXPENSE</th><th>FINANCIAL YEAR</th><th>REQUESTED BY</th><th>AMOUNT</th><th>STATUS</th><th>APPROVED BY</th><th>EVIDENCE</th><th />{canDelete && <th>ACTIONS</th>}</tr></thead>
       <tbody>{visible.map((item) => <tr key={item.id} onClick={() => onSelect(item)}>
         <td><span className="activity-name"><strong>{item.title || item.description}</strong><small>{item.id} · {item.expenseType || 'Uncategorized'} · {item.description || 'No description'}</small>{item.expenseTypeDetails && <small>Other expense type: {item.expenseTypeDetails}</small>}{item.paymentNumber && <small>Payment: {item.paymentNumber}</small>}</span></td>
-        <td>{item.financialYear || 'Unassigned'}</td><td>{item.owner || item.requestedBy || '—'}</td><td className="amount-cell">{money(item.amount)}</td><td><StatusPill status={item.status} /></td><td>{item.approvedBy || '—'}</td><td><ChevronRight size={15} className="table-chevron" /></td>{canDelete && <td><button className="icon-button row-delete" type="button" title="Delete expense" aria-label={`Delete ${item.title || item.description}`} onClick={(event) => { event.stopPropagation(); onDelete(item); }}><Trash2 size={15} /></button></td>}
+        <td>{item.financialYear || 'Unassigned'}</td><td>{item.owner || item.requestedBy || '—'}</td><td className="amount-cell">{money(item.amount)}</td><td><StatusPill status={item.status} /></td><td>{item.approvedBy || '—'}</td><td><EvidenceCount moduleName={EVIDENCE_MODULES.EXPENSE} referenceId={item.id} /></td><td><ChevronRight size={15} className="table-chevron" /></td>{canDelete && <td><button className="icon-button row-delete" type="button" title="Delete expense" aria-label={`Delete ${item.title || item.description}`} onClick={(event) => { event.stopPropagation(); onDelete(item); }}><Trash2 size={15} /></button></td>}
       </tr>)}</tbody>
     </table>{visible.length === 0 && <EmptyState text="No expense requests match this search." />}</div><div className="table-footer">Showing {visible.length} of {expenses.length} expense records</div></div>
   </>;
@@ -2170,7 +2106,7 @@ function MyMaintenancePage({ payments, loading, onEditPayment, tourPaymentId = '
           <td className="amount-cell">{money(payment.paymentAmount ?? payment.amount)}</td>
           <td className="amount-cell">{money(isMaintenanceCollected(payment) ? payment.paidAmount ?? payment.paymentAmount ?? payment.amount : 0)}</td>
           <td className="amount-cell">{money(maintenanceBalance(payment))}</td>
-          {receiptsOnly && <td><div className="attachment-list">{[{ filename: payment.evidenceFile, name: payment.evidenceName }, { filename: payment.evidenceFile2, name: payment.evidenceName2 }].filter((file) => file.filename).map((file) => <EvidencePreview key={file.filename} filename={file.filename} name={file.name} />)}</div>{!payment.evidenceFile && !payment.evidenceFile2 ? '—' : null}</td>}
+          {receiptsOnly && <td><EvidenceCount moduleName={EVIDENCE_MODULES.MAINTENANCE} referenceId={payment.id} /></td>}
           <td data-tour-target={String(payment.id) === String(tourPaymentId) ? 'payment-status' : undefined} data-tour-payment-id={String(payment.id) === String(tourPaymentId) ? payment.id : undefined}><StatusPill status={payment.status} /></td>
           <td>{shortDate(payment.paymentDate)}</td>
         </tr>;
@@ -2243,13 +2179,13 @@ function OwnersMaintenancePage({ payments, owners, selectedFinancialYear, setSel
         const whatsappHref = whatsappLink(payment);
         return <tr key={payment.id}>
         <td><div className="maintenance-admin-actions">
-          {payment.status !== 'Paid' && <button type="button" className="button button-quiet button-compact" title={isOwnPayment ? 'You cannot approve your own payment' : 'Edit payment details and evidence'} disabled={busy || isOwnPayment} onClick={() => onEditPayment(payment)}><Pencil size={14} /> Edit</button>}
+          <button type="button" className="button button-quiet button-compact" title={isOwnPayment && payment.status !== 'Paid' ? 'You cannot approve your own payment' : payment.status === 'Paid' ? 'Manage payment evidence' : 'Edit payment details and evidence'} disabled={busy || (isOwnPayment && payment.status !== 'Paid')} onClick={() => onEditPayment(payment)}>{payment.status === 'Paid' ? <Paperclip size={14} /> : <Pencil size={14} />} {payment.status === 'Paid' ? 'Evidence' : 'Edit'}</button>
           {whatsappHref
             ? <a className="button button-quiet button-compact whatsapp-button" href={whatsappHref} target="_blank" rel="noopener noreferrer" aria-label={`Open WhatsApp message to ${ownerName(payment.ownerId)}`}><MessageCircle size={14} /> WhatsApp</a>
             : <button type="button" className="button button-quiet button-compact" title="No valid owner phone number is available" disabled><MessageCircle size={14} /> WhatsApp</button>}
           {['Pending', 'Rejected', 'Approved'].includes(payment.status) && <button type="button" className="button button-primary button-compact" title={isOwnPayment ? 'You cannot mark your own payment as paid' : 'Mark maintenance as paid'} disabled={busy || isOwnPayment} onClick={() => onUpdateStatus(payment, 'Paid')}><Check size={14} /> Mark Paid</button>}
           {payment.status === 'Pending Approval' && <>
-            <button type="button" className="button button-quiet button-compact" title={isOwnPayment ? 'You cannot approve your own payment' : 'Approve payment'} disabled={busy || !payment.evidenceFile || isOwnPayment} onClick={() => onUpdateStatus(payment, 'Paid')}><Check size={14} /> Approve</button>
+            <button type="button" className="button button-quiet button-compact" title={isOwnPayment ? 'You cannot approve your own payment' : 'Approve payment'} disabled={busy || isOwnPayment} onClick={() => onUpdateStatus(payment, 'Paid')}><Check size={14} /> Approve</button>
             <button type="button" className="button button-quiet button-compact button-reject" title={isOwnPayment ? 'You cannot reject your own payment' : 'Reject payment'} disabled={busy || isOwnPayment} onClick={() => onUpdateStatus(payment, 'Rejected')}><X size={14} /> Reject</button>
           </>}
           <button className="icon-button row-delete" type="button" title="Delete maintenance record" aria-label={`Delete ${ownerName(payment.ownerId)} ${payment.quarter}`} disabled={busy} onClick={() => onDelete(payment)}><Trash2 size={15} /></button>
@@ -2263,7 +2199,7 @@ function OwnersMaintenancePage({ payments, owners, selectedFinancialYear, setSel
         <td className="amount-cell">{money(payment.paymentAmount ?? payment.amount)}</td>
         <td className="amount-cell">{payment.paidAmount ? money(payment.paidAmount) : '—'}</td>
         <td><span className="contact-cell">{payment.paymentDate ? shortDate(payment.paymentDate) : '—'}<small>{[payment.paymentMethod, payment.reference].filter(Boolean).join(' · ') || 'No details submitted'}</small>{payment.remarks && <small>{payment.remarks}</small>}</span></td>
-        <td><div className="attachment-list">{[{ filename: payment.evidenceFile, name: payment.evidenceName }, { filename: payment.evidenceFile2, name: payment.evidenceName2 }].filter((file) => file.filename).map((file) => <EvidencePreview key={file.filename} filename={file.filename} name={file.name} />)}</div>{!payment.evidenceFile && !payment.evidenceFile2 ? '—' : null}</td>
+        <td><EvidenceCount moduleName={EVIDENCE_MODULES.MAINTENANCE} referenceId={payment.id} /></td>
         <td><StatusPill status={payment.status} /></td>
       </tr>;
       })}</tbody>
@@ -2303,70 +2239,11 @@ function MaintenancePage({ payments, query, setQuery, role, selfOwnerId, selecte
     <div className="panel listing-panel"><div className="table-wrap"><table className="data-table">
       <thead><tr><th>OWNER</th><th>FINANCIAL YEAR</th><th>PHASE</th><th>PLOT</th><th>QUARTER</th><th>TITLE</th><th>AMOUNT</th><th>PAYMENT DETAILS</th><th>STATUS</th><th>CREATED</th>{role !== 'owner' || visible.some((item) => ['Pending', 'Pending Approval'].includes(item.status)) ? <th>ACTIONS</th> : null}</tr></thead>
       <tbody>{visible.map((item) => <tr key={item.id}>
-        <td><span className="activity-name"><strong>{item.ownerName || item.owner}</strong><small>{item.ownerId}</small></span></td><td>{item.financialYear || 'Unassigned'}</td><td>Phase {item.phaseNumber}</td><td>{item.plotNumber}</td><td><span className="quarter-badge">{item.quarter}</span></td><td><span className="activity-name"><strong>{item.title}</strong><span className="attachment-list">{[{ filename: item.evidenceFile, name: item.evidenceName }, { filename: item.evidenceFile2, name: item.evidenceName2 }].filter((file) => file.filename).map((file) => <EvidencePreview key={file.filename} filename={file.filename} name={file.name} />)}</span></span></td><td className="amount-cell">{money(item.paymentAmount ?? item.amount)}</td>
+        <td><span className="activity-name"><strong>{item.ownerName || item.owner}</strong><small>{item.ownerId}</small></span></td><td>{item.financialYear || 'Unassigned'}</td><td>Phase {item.phaseNumber}</td><td>{item.plotNumber}</td><td><span className="quarter-badge">{item.quarter}</span></td><td><span className="activity-name"><strong>{item.title}</strong><EvidenceCount moduleName={EVIDENCE_MODULES.MAINTENANCE} referenceId={item.id} /></span></td><td className="amount-cell">{money(item.paymentAmount ?? item.amount)}</td>
         <td><span className="contact-cell">{item.paymentDate ? shortDate(item.paymentDate) : '—'}<small>{[item.paymentMethod, item.reference].filter(Boolean).join(' · ') || 'No details submitted'}</small></span></td><td>{role === 'admin' ? <select className="status-select" aria-label={`Set ${item.ownerName || item.owner} ${item.quarter} status`} value={item.status} disabled={item.busy} onChange={(event) => onUpdateStatus(item, event.target.value)}>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select> : <StatusPill status={item.status} />}</td><td>{shortDate(item.createdDate || item.date)}</td>{role === 'admin' ? <td><button className="icon-button row-delete" type="button" title="Delete maintenance record" aria-label={`Delete ${item.ownerName || item.owner} ${item.quarter} maintenance`} onClick={() => onDelete(item)}><Trash2 size={15} /></button></td> : role === 'owner' && ['Pending', 'Pending Approval'].includes(item.status) ? <td><button className="icon-button row-menu" type="button" title="Update payment details" aria-label={`Update ${item.quarter} payment details`} onClick={() => onEditPayment(item)}><Pencil size={15} /></button></td> : role === 'owner' && visible.some((payment) => ['Pending', 'Pending Approval'].includes(payment.status)) ? <td /> : null}
       </tr>)}</tbody>
     </table>{visible.length === 0 && <EmptyState text="No maintenance records match these filters." />}</div><div className="table-footer">Showing {visible.length} maintenance records <span>Quarterly charge: {money(QUARTERLY_MAINTENANCE_AMOUNT)} per house</span></div></div>
   </>;
-}
-
-function EvidenceFilePreview({ file, onRemove }) {
-  const [previewUrl, setPreviewUrl] = useState('');
-  useEffect(() => {
-    const url = URL.createObjectURL(file);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
-  return <div className="evidence-upload-preview">
-    {file.type.startsWith('image/') && previewUrl
-      ? <img src={previewUrl} alt={`Preview of ${file.name}`} />
-      : <FileText size={22} aria-hidden="true" />}
-    <span><strong>{file.name}</strong><small>{(file.size / 1024).toFixed(1)} KB · {file.type === 'application/pdf' ? 'PDF' : 'Image'}</small></span>
-    <div>
-      {previewUrl && <a className="button button-quiet button-compact" href={previewUrl} target="_blank" rel="noreferrer">Preview</a>}
-      <button className="button button-quiet button-compact button-reject" type="button" onClick={onRemove}><X size={13} /> Remove</button>
-    </div>
-  </div>;
-}
-
-function EvidencePreview({ filename, name }) {
-  const [evidenceUrl, setEvidenceUrl] = useState('');
-  const dataUrl = typeof filename === 'string' && filename.startsWith('data:image/');
-  useEffect(() => {
-    if (!filename || dataUrl) {
-      setEvidenceUrl('');
-      return undefined;
-    }
-    let active = true;
-    let objectUrl = '';
-    const session = readSession();
-    if (!session?.access_token) return undefined;
-    fetch(`${API_URL}/maintenance/evidence/${encodeURIComponent(filename)}`, {
-      headers: { Authorization: `Bearer ${session.access_token}` },
-    }).then((response) => {
-      if (!response.ok) throw new Error('Evidence is unavailable.');
-      return response.blob();
-    }).then((blob) => {
-      objectUrl = URL.createObjectURL(blob);
-      if (active) setEvidenceUrl(objectUrl);
-      else URL.revokeObjectURL(objectUrl);
-    }).catch(() => {
-      if (active) setEvidenceUrl('');
-    });
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [filename, dataUrl]);
-  const fileUrl = dataUrl ? filename : evidenceUrl;
-  const dataExtension = typeof filename === 'string' ? filename.match(/^data:image\/(jpeg|png|webp);/i)?.[1] : '';
-  const fileExtension = typeof filename === 'string' ? filename.match(/\.(pdf|jpg|jpeg|png|webp)$/i)?.[1] : '';
-  const displayName = name || `payment-evidence.${(dataExtension || fileExtension || 'pdf').replace(/jpeg$/i, 'jpg')}`;
-  if (!fileUrl) return <span className="evidence-hint">Loading evidence...</span>;
-  return <span className="evidence-preview">
-    <a className="attachment-link" href={fileUrl} target="_blank" rel="noreferrer">{name || 'View evidence'}</a>
-    <a className="evidence-download" href={fileUrl} download={displayName} aria-label={`Download ${displayName}`}><Download size={14} /></a>
-  </span>;
 }
 
 function OwnersPage({ owners, query, setQuery, canManage, onNew, onImport, onView, onDelete }) {
@@ -2472,6 +2349,7 @@ function OwnerDetail({ owner, maintenance = [], viewOnly = false, onEdit, onDele
       <span>Created</span><strong>{shortDate(owner.createdDate)} · {owner.createdBy || '—'}</strong>
       </>}
     </div>
+    <EvidenceUploader moduleName={EVIDENCE_MODULES.OWNER} referenceId={owner.id} readOnly={viewOnly} />
     {!viewOnly && <section className="owner-payment-section" aria-labelledby="owner-payment-heading">
       <div className="owner-payment-heading"><div><h3 id="owner-payment-heading">Maintenance payment details</h3><p>Quarterly payment history for this owner.</p></div><span>{maintenance.length} records</span></div>
       <div className="payment-summary owner-payment-summary"><div><span>COMPLETED</span><strong>{money(completedTotal)}</strong></div><div><span>PENDING</span><strong>{money(pendingTotal)}</strong></div><div><span>QUARTERLY CHARGE</span><strong>{money(QUARTERLY_MAINTENANCE_AMOUNT)}</strong></div></div>
@@ -2481,16 +2359,7 @@ function OwnerDetail({ owner, maintenance = [], viewOnly = false, onEdit, onDele
   </div>;
 }
 
-function ExpenseDetail({ expense, canReview, onEdit, onUpdate, onPay, onDelete, busy }) {
-  const [selectedPaymentEvidence, setSelectedPaymentEvidence] = useState([]);
-  const attachments = [
-    { filename: expense.attachmentFile || expense.evidenceFile, name: expense.attachmentName || expense.evidenceName },
-    { filename: expense.attachmentFile2, name: expense.attachmentName2 },
-  ].filter((file) => file.filename);
-  const paymentEvidence = [
-    { filename: expense.paymentEvidenceFile, name: expense.paymentEvidenceName },
-    { filename: expense.paymentEvidenceFile2, name: expense.paymentEvidenceName2 },
-  ].filter((file) => file.filename);
+function ExpenseDetail({ expense, canReview, canEditEvidence, onEdit, onUpdate, onDelete, busy }) {
   const upiAddress = String(expense.paymentNumber || '').trim();
   const hasUpiAddress = /^[A-Za-z0-9._-]{2,256}@[A-Za-z0-9.-]{2,64}$/.test(upiAddress);
   const gpayParams = new URLSearchParams({
@@ -2501,16 +2370,6 @@ function ExpenseDetail({ expense, canReview, onEdit, onUpdate, onPay, onDelete, 
     tn: expense.title || expense.description || 'Expense payment',
   });
   const upiPaymentUrl = hasUpiAddress ? `upi://pay?${gpayParams.toString()}` : '';
-
-  async function savePaymentEvidence() {
-    try {
-      validateUploadFiles(selectedPaymentEvidence, { maintenanceEvidence: true });
-      const uploads = await Promise.all(selectedPaymentEvidence.map(encodeEvidenceFile));
-      await onPay(uploads);
-    } catch (error) {
-      window.alert(error.message || 'Payment evidence could not be uploaded.');
-    }
-  }
 
   return <div className="expense-detail">
     <div className="detail-top"><StatusPill status={expense.status} /><span className="mono-cell">{expense.id}</span></div>
@@ -2525,9 +2384,8 @@ function ExpenseDetail({ expense, canReview, onEdit, onUpdate, onPay, onDelete, 
       <span>Comment</span><strong>{expense.comment || '—'}</strong>
       <span>Approved by</span><strong>{expense.approvedBy || '—'}</strong>
       <span>Financial Year</span><strong>{expense.financialYear || 'Unassigned'}</strong>
-      {attachments.length > 0 && <><span>Evidence</span><strong className="attachment-list">{attachments.map((file) => <ExpenseAttachmentLink key={file.filename} filename={file.filename} originalName={file.name} />)}</strong></>}
-      {paymentEvidence.length > 0 && <><span>Payment evidence</span><strong className="attachment-list">{paymentEvidence.map((file) => <ExpensePaymentEvidenceLink key={file.filename} filename={file.filename} originalName={file.name} />)}</strong></>}
     </div>
+    <EvidenceUploader moduleName={EVIDENCE_MODULES.EXPENSE} referenceId={expense.id} readOnly={!canEditEvidence} />
     {canReview && expense.status === 'Approved' && upiAddress && <div className="expense-payment-link">
       {hasUpiAddress
         ? <><a className="button button-quiet" href={upiPaymentUrl}><ArrowUpRight size={15} /> Open UPI payment app</a><small>Choose Google Pay if prompted.</small></>
@@ -2535,88 +2393,9 @@ function ExpenseDetail({ expense, canReview, onEdit, onUpdate, onPay, onDelete, 
     </div>}
     {expense.status === 'Pending' && canReview && <div className="detail-actions"><button className="button button-quiet" onClick={onEdit} disabled={busy}>Edit request</button><button className="button button-quiet" onClick={() => onUpdate(expense, 'Rejected')} disabled={busy}>Reject</button><button className="button button-primary" onClick={() => onUpdate(expense, 'Approved')} disabled={busy}><Check size={16} /> Approve request</button></div>}
     {expense.status === 'Pending' && !canReview && <div className="detail-actions"><p>Your request is waiting for treasury review.</p></div>}
-    {canReview && ['Approved', 'Paid'].includes(expense.status) && <div className="payment-evidence-upload">
-      <label htmlFor="expense-payment-evidence"><Paperclip size={15} /> Upload payment evidence <input id="expense-payment-evidence" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/jpeg,image/png,image/webp" onChange={(event) => {
-        const files = Array.from(event.target.files || []);
-        try {
-          validateUploadFiles(files, { maintenanceEvidence: true });
-          setSelectedPaymentEvidence(files);
-        } catch (error) {
-          event.target.value = '';
-          setSelectedPaymentEvidence([]);
-          window.alert(error.message);
-        }
-      }} /></label>
-      <small>Up to 2 files: PDF up to 10 MB, or JPG, PNG, WebP up to 4 MB each.</small>
-      {selectedPaymentEvidence.length > 0 && <small className="selected-payment-evidence">{selectedPaymentEvidence.map((file) => file.name).join(', ')}</small>}
-      {expense.status === 'Paid' && paymentEvidence.length > 0 && <small>Uploading new files replaces the current payment evidence.</small>}
-    </div>}
-    {expense.status === 'Approved' && canReview && <div className="detail-actions"><button className="button button-primary" onClick={savePaymentEvidence} disabled={busy}><Check size={16} /> Mark as paid</button></div>}
-    {expense.status === 'Paid' && canReview && selectedPaymentEvidence.length > 0 && <div className="detail-actions"><button className="button button-primary" onClick={savePaymentEvidence} disabled={busy}><Check size={16} /> Save payment evidence</button></div>}
+    {expense.status === 'Approved' && canReview && <div className="detail-actions"><button className="button button-primary" onClick={() => onUpdate(expense, 'Paid')} disabled={busy}><Check size={16} /> Mark as paid</button></div>}
     {canReview && <div className="detail-actions"><button className="button button-quiet button-danger" onClick={() => onDelete(expense)} disabled={busy}><Trash2 size={15} /> Delete request</button></div>}
   </div>;
-}
-
-function ExpensePaymentEvidenceLink({ filename, originalName }) {
-  const [evidenceUrl, setEvidenceUrl] = useState('');
-
-  useEffect(() => {
-    let active = true;
-    let objectUrl = '';
-    const session = readSession();
-    if (!session?.access_token || !filename) return undefined;
-    fetch(`${API_URL}/expenses/payment-evidence/${encodeURIComponent(filename)}`, {
-      headers: { Authorization: `Bearer ${session.access_token}` },
-    }).then((response) => {
-      if (!response.ok) throw new Error('Payment evidence is unavailable.');
-      return response.blob();
-    }).then((blob) => {
-      objectUrl = URL.createObjectURL(blob);
-      if (active) setEvidenceUrl(objectUrl);
-      else URL.revokeObjectURL(objectUrl);
-    }).catch(() => {
-      if (active) setEvidenceUrl('');
-    });
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [filename]);
-
-  return evidenceUrl
-    ? <a className="attachment-link" href={evidenceUrl} target="_blank" rel="noreferrer">{originalName || 'View payment evidence'}</a>
-    : <span className="evidence-hint">Loading payment evidence...</span>;
-}
-
-function ExpenseAttachmentLink({ filename, originalName }) {
-  const [attachmentUrl, setAttachmentUrl] = useState('');
-
-  useEffect(() => {
-    let active = true;
-    let objectUrl = '';
-    const session = readSession();
-    if (!session?.access_token) return undefined;
-    fetch(`${API_URL}/expenses/attachments/${encodeURIComponent(filename)}`, {
-      headers: { Authorization: `Bearer ${session.access_token}` },
-    }).then((response) => {
-      if (!response.ok) throw new Error('Attachment is unavailable.');
-      return response.blob();
-    }).then((blob) => {
-      objectUrl = URL.createObjectURL(blob);
-      if (active) setAttachmentUrl(objectUrl);
-      else URL.revokeObjectURL(objectUrl);
-    }).catch(() => {
-      if (active) setAttachmentUrl('');
-    });
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [filename]);
-
-  return attachmentUrl
-    ? <a className="attachment-link" href={attachmentUrl} target="_blank" rel="noreferrer">{originalName || 'View attachment'}</a>
-    : <span className="evidence-hint">Loading attachment...</span>;
 }
 
 export default App;

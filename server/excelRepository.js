@@ -1,8 +1,10 @@
 import { access, mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { validatePassword, verifyPassword } from './auth.js';
-import { isExpenseAttachmentFilename } from './expenseAttachments.js';
-import { EXCEL_EVIDENCE_CHUNK_CHARS, isEvidenceReference, isExcelEvidenceReference } from './paymentEvidence.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { copyFile, readFile as readFileBytes, writeFile as writeFileBytes } from 'node:fs/promises';
+import { EVIDENCE_MODULES, EVIDENCE_TYPES, MAX_EVIDENCE_FILES_PER_TRANSACTION } from '../shared/evidenceModules.js';
+import { unzipSync, zipSync } from 'fflate';
 import readExcelFile from 'read-excel-file/node';
 import writeExcelFile from 'write-excel-file/node';
 
@@ -20,28 +22,38 @@ export const SHEETS = {
   },
   expenses: {
     name: 'Expense Details',
-    headers: ['Expense ID', 'Title', 'Description', 'Comment', 'Amount', 'Approved By', 'Requested By', 'Status', 'Attachment Name', 'Attachment File', 'Expense Type', 'Evidence Name', 'Evidence File', 'Financial Year', 'Attachment 2 Name', 'Attachment 2 File', 'Expense Type Details', 'Payment Number / UPI ID', 'Payment Evidence Name', 'Payment Evidence File', 'Payment Evidence 2 Name', 'Payment Evidence 2 File'],
-    fields: ['expenseId', 'title', 'description', 'comment', 'amount', 'approvedBy', 'requestedBy', 'status', 'attachmentName', 'attachmentFile', 'expenseType', 'evidenceName', 'evidenceFile', 'financialYear', 'attachmentName2', 'attachmentFile2', 'expenseTypeDetails', 'paymentNumber', 'paymentEvidenceName', 'paymentEvidenceFile', 'paymentEvidenceName2', 'paymentEvidenceFile2'],
+    headers: ['Expense ID', 'Title', 'Description', 'Comment', 'Amount', 'Approved By', 'Requested By', 'Status', 'Expense Type', 'Financial Year', 'Expense Type Details', 'Payment Number / UPI ID'],
+    fields: ['expenseId', 'title', 'description', 'comment', 'amount', 'approvedBy', 'requestedBy', 'status', 'expenseType', 'financialYear', 'expenseTypeDetails', 'paymentNumber'],
   },
   maintenance: {
     name: 'Maintenance Payment Details',
-    headers: ['Owner ID', 'Owner Name', 'Title', 'Quarter', 'Plot Number', 'Phase Number', 'Payment Amount', 'Status', 'Created Date', 'Created By', 'Payment Date', 'Payment Method', 'Reference', 'Evidence Name', 'Evidence File', 'Financial Year', 'Paid Amount', 'Remarks', 'Evidence 2 Name', 'Evidence 2 File'],
-    fields: ['ownerId', 'ownerName', 'title', 'quarter', 'plotNumber', 'phaseNumber', 'paymentAmount', 'status', 'createdDate', 'createdBy', 'paymentDate', 'paymentMethod', 'reference', 'evidenceName', 'evidenceFile', 'financialYear', 'paidAmount', 'remarks', 'evidenceName2', 'evidenceFile2'],
+    headers: ['Owner ID', 'Owner Name', 'Title', 'Quarter', 'Plot Number', 'Phase Number', 'Payment Amount', 'Status', 'Created Date', 'Created By', 'Payment Date', 'Payment Method', 'Reference', 'Financial Year', 'Paid Amount', 'Remarks'],
+    fields: ['ownerId', 'ownerName', 'title', 'quarter', 'plotNumber', 'phaseNumber', 'paymentAmount', 'status', 'createdDate', 'createdBy', 'paymentDate', 'paymentMethod', 'reference', 'financialYear', 'paidAmount', 'remarks'],
   },
   income: {
     name: 'Income Details',
-    headers: ['Income ID', 'Income Title', 'Description', 'Income Amount', 'Income Date', 'Financial Year', 'Income Status', 'Requested By', 'Approved By', 'Approved Date', 'Created Date', 'Comments', 'Evidence Name', 'Evidence File', 'Evidence 2 Name', 'Evidence 2 File', 'Quarter', 'Approval Comments'],
-    fields: ['incomeId', 'title', 'description', 'amount', 'incomeDate', 'financialYear', 'status', 'requestedBy', 'approvedBy', 'approvedDate', 'createdDate', 'comments', 'evidenceName', 'evidenceFile', 'evidenceName2', 'evidenceFile2', 'quarter', 'approvalComments'],
+    headers: ['Income ID', 'Income Title', 'Description', 'Income Amount', 'Income Date', 'Financial Year', 'Income Status', 'Requested By', 'Approved By', 'Approved Date', 'Created Date', 'Comments', 'Quarter', 'Approval Comments'],
+    fields: ['incomeId', 'title', 'description', 'amount', 'incomeDate', 'financialYear', 'status', 'requestedBy', 'approvedBy', 'approvedDate', 'createdDate', 'comments', 'quarter', 'approvalComments'],
   },
   financialYears: {
     name: 'Financial Year Configuration',
     headers: ['Financial Year', 'Start Date', 'End Date', 'Quarterly Amount', 'Status', 'Created Date', 'Created By'],
     fields: ['financialYear', 'startDate', 'endDate', 'quarterlyAmount', 'status', 'createdDate', 'createdBy'],
   },
-  paymentEvidence: {
-    name: 'Payment Evidence',
-    headers: ['Evidence ID', 'File Name', 'Media Type', 'Chunk Index', 'Chunk Count', 'Base64 Chunk'],
-    fields: ['evidenceId', 'fileName', 'mediaType', 'chunkIndex', 'chunkCount', 'base64Chunk'],
+  evidence: {
+    name: 'Evidence',
+    headers: ['EvidenceId', 'FileName', 'FileExtension', 'MimeType', 'FileSize', 'FileHash', 'IsActive', 'CreatedDate', 'CreatedBy', 'ModifiedDate', 'ModifiedBy'],
+    fields: ['evidenceId', 'fileName', 'fileExtension', 'mimeType', 'fileSize', 'fileHash', 'isActive', 'createdDate', 'createdBy', 'modifiedDate', 'modifiedBy'],
+  },
+  evidenceContent: {
+    name: 'EvidenceContent',
+    headers: ['EvidenceId', 'ChunkIndex', 'Base64Chunk'],
+    fields: ['evidenceId', 'chunkIndex', 'base64Chunk'],
+  },
+  evidenceMapping: {
+    name: 'EvidenceMapping',
+    headers: ['MappingId', 'EvidenceId', 'ModuleName', 'ReferenceId', 'EvidenceType', 'Description', 'IsActive', 'CreatedDate', 'CreatedBy', 'ModifiedDate', 'ModifiedBy'],
+    fields: ['mappingId', 'evidenceId', 'moduleName', 'referenceId', 'evidenceType', 'description', 'isActive', 'createdDate', 'createdBy', 'modifiedDate', 'modifiedBy'],
   },
 };
 
@@ -61,46 +73,6 @@ function normalizedRole(value) {
 
 function clean(value, maxLength = 500) {
   return String(value ?? '').trim().slice(0, maxLength);
-}
-
-function uniqueFiles(values) {
-  return [...new Set(values.map((value) => String(value || '').trim()).filter(Boolean))];
-}
-
-function addPreparedPaymentEvidence(data, preparedEvidence) {
-  data.paymentEvidence = data.paymentEvidence || [];
-  for (const evidence of preparedEvidence) {
-    const evidenceId = String(evidence.evidenceId || '');
-    const evidenceFile = `excel_${evidenceId}`;
-    if (!isExcelEvidenceReference(evidence.evidenceFile) || evidence.evidenceFile !== evidenceFile
-      || !Array.isArray(evidence.chunks) || !evidence.chunks.length
-      || data.paymentEvidence.some((item) => item.evidenceId === evidenceId)) {
-      throw new Error('The payment evidence data is invalid.');
-    }
-    const chunkCount = evidence.chunks.length;
-    for (const [chunkIndex, base64Chunk] of evidence.chunks.entries()) {
-      if (typeof base64Chunk !== 'string' || base64Chunk.length > EXCEL_EVIDENCE_CHUNK_CHARS
-        || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64Chunk)) {
-        throw new Error('The payment evidence data is invalid.');
-      }
-      data.paymentEvidence.push({
-        evidenceId,
-        fileName: clean(evidence.fileName, 120),
-        mediaType: clean(evidence.mediaType, 80),
-        chunkIndex,
-        chunkCount,
-        base64Chunk,
-      });
-    }
-  }
-}
-
-function removeExcelPaymentEvidence(data, evidenceFiles) {
-  const evidenceIds = new Set(evidenceFiles
-    .filter(isExcelEvidenceReference)
-    .map((filename) => filename.slice('excel_'.length)));
-  if (!evidenceIds.size) return;
-  data.paymentEvidence = (data.paymentEvidence || []).filter((item) => !evidenceIds.has(item.evidenceId));
 }
 
 function isoDate(value = new Date()) {
@@ -140,6 +112,58 @@ function maintenanceMatchesFinancialYear(record, selectedFinancialYear) {
   return !selectedFinancialYear || maintenanceFinancialYear(record) === selectedFinancialYear;
 }
 
+function evidenceReference(data, moduleName, referenceId) {
+  const reference = String(referenceId || '');
+  const record = {
+    [EVIDENCE_MODULES.MAINTENANCE]: () => data.maintenance.find((item) => `${item.ownerId}:${item.title}:${item.quarter}` === reference),
+    [EVIDENCE_MODULES.EXPENSE]: () => data.expenses.find((item) => item.expenseId === reference),
+    [EVIDENCE_MODULES.INCOME]: () => (data.income || []).find((item) => item.incomeId === reference),
+    [EVIDENCE_MODULES.OWNER]: () => data.owners.find((item) => item.ownerId === reference),
+  }[moduleName];
+  if (!record) throw Object.assign(new Error('Choose a supported evidence module.'), { status: 400 });
+  return record();
+}
+
+function evidenceOwnerId(data, moduleName, record) {
+  if (moduleName === EVIDENCE_MODULES.OWNER || moduleName === EVIDENCE_MODULES.MAINTENANCE) return String(record.ownerId);
+  if (moduleName === EVIDENCE_MODULES.INCOME) {
+    const linkedOwner = data.owners.find((owner) => String(owner.ownerId) === String(record.requestedBy));
+    if (linkedOwner) return String(linkedOwner.ownerId);
+  }
+  const phone = normalizedPhone(record.requestedBy);
+  return String(data.owners.find((owner) => normalizedPhone(owner.mobileNumber) === phone)?.ownerId || '');
+}
+
+function canWriteModuleEvidence(moduleName, record) {
+  if (moduleName === EVIDENCE_MODULES.MAINTENANCE) return ['Pending', 'Rejected'].includes(record.status);
+  if (moduleName === EVIDENCE_MODULES.EXPENSE || moduleName === EVIDENCE_MODULES.INCOME) return record.status === 'Pending';
+  return false;
+}
+
+function evidenceActor(user) {
+  return clean(user?.user_metadata?.full_name || user?.user_metadata?.name || user?.phone || user?.id || 'system', 100);
+}
+
+function deactivateEvidenceMappings(data, moduleName, referenceId, user) {
+  const now = new Date().toISOString();
+  const actor = evidenceActor(user);
+  const affected = new Set();
+  for (const mapping of data.evidenceMapping || []) {
+    if (!mapping.isActive || mapping.moduleName !== moduleName || mapping.referenceId !== String(referenceId)) continue;
+    mapping.isActive = false;
+    mapping.modifiedDate = now;
+    mapping.modifiedBy = actor;
+    affected.add(mapping.evidenceId);
+  }
+  for (const evidence of data.evidence || []) {
+    if (affected.has(evidence.evidenceId) && !(data.evidenceMapping || []).some((mapping) => mapping.isActive && mapping.evidenceId === evidence.evidenceId)) {
+      evidence.isActive = false;
+      evidence.modifiedDate = now;
+      evidence.modifiedBy = actor;
+    }
+  }
+}
+
 function actorName(user) {
   return clean(user.user_metadata?.full_name || user.user_metadata?.name || user.phone || user.id, 100);
 }
@@ -159,6 +183,18 @@ function authenticatedOwnerId(user) {
   return ownerId;
 }
 
+function isOwnMaintenance(record, user) {
+  const recordOwnerId = String(record.ownerId || '').trim().toLowerCase();
+  return [user?.app_metadata?.ownerId, user?.id]
+    .some((ownerId) => ownerId && String(ownerId).trim().toLowerCase() === recordOwnerId);
+}
+
+function assertNotOwnMaintenance(record, user) {
+  if (isOwnMaintenance(record, user)) {
+    throw Object.assign(new Error('You cannot approve or reject your own maintenance payment.'), { status: 403 });
+  }
+}
+
 function publicOwner(owner) {
   return {
     ...Object.fromEntries(Object.entries(owner).filter(([key]) => key !== 'password')),
@@ -171,6 +207,7 @@ function publicOwner(owner) {
 
 function recordsFromHeaderMappedSheet(definition, rows, requiredFieldCount, aliases = {}) {
   const normalizeHeader = (value) => String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  const isLegacyAttachmentHeader = (header) => /^(?:payment)?(?:attachment|evidence)\d*(?:filename|filepath|name|file|url|path|base64|data)\d*$/.test(header);
   const fieldByHeader = new Map(definition.headers.map((header, index) => [normalizeHeader(header), definition.fields[index]]));
   Object.entries(aliases).forEach(([header, field]) => fieldByHeader.set(header, field));
   const columnIndexes = new Map();
@@ -179,7 +216,9 @@ function recordsFromHeaderMappedSheet(definition, rows, requiredFieldCount, alia
 
   (rows[0] || []).forEach((value, index) => {
     const header = String(value ?? '').trim();
-    const field = fieldByHeader.get(normalizeHeader(header));
+    const normalizedHeader = normalizeHeader(header);
+    if (isLegacyAttachmentHeader(normalizedHeader)) return;
+    const field = fieldByHeader.get(normalizedHeader);
     if (!field) {
       unknownColumns.push({ header, index });
       return;
@@ -217,6 +256,7 @@ function recordsFromHeaderMappedSheet(definition, rows, requiredFieldCount, alia
 function cellsToRecords(definition, rows) {
   const [headerRow = []] = rows;
   const actualHeaders = headerRow.map((cell) => String(cell ?? '').trim());
+  const normalizeHeader = (value) => String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
   const ownerSheet = definition.name === 'Owner Details';
   const maintenanceSheet = definition.name === 'Maintenance Payment Details';
   const expenseSheet = definition.name === 'Expense Details';
@@ -248,10 +288,8 @@ function cellsToRecords(definition, rows) {
     ];
   });
   const incomeSheet = definition.name === 'Income Details';
-  const legacyIncomeHeaders = incomeSheet ? definition.headers.slice(0, 12) : [];
-  const incomeHeadersPreviousCurrent = incomeSheet ? definition.headers.filter((header) => !['Quarter', 'Approval Comments'].includes(header)) : [];
-  const incomeHeadersWithoutEvidence2 = incomeSheet ? incomeHeadersPreviousCurrent.slice(0, -2) : [];
-  const headerVariants = ownerSheet ? ownerHeaderVariants : incomeSheet ? [legacyIncomeHeaders, incomeHeadersWithoutEvidence2, incomeHeadersPreviousCurrent] : [];
+  if (incomeSheet) return recordsFromHeaderMappedSheet(definition, rows, 12);
+  const headerVariants = ownerSheet ? ownerHeaderVariants : [];
   const matchingHeaders = headerVariants.find((headers) => headers.length === actualHeaders.length && headers.every((header, index) => actualHeaders[index] === header));
   const expectedHeaders = matchingHeaders || definition.headers;
   const fields = matchingHeaders ? expectedHeaders.map((header) => definition.headers.indexOf(header === 'Username' ? 'User Name' : header)).map((index) => definition.fields[index]) : definition.fields;
@@ -265,6 +303,109 @@ function cellsToRecords(definition, rows) {
 
 function recordsToSheet(definition, records) {
   return [definition.headers, ...records.map((record) => definition.fields.map((field) => record[field] ?? ''))];
+}
+
+function worksheetPath(archive, sheetName) {
+  const workbookXml = new TextDecoder().decode(archive['xl/workbook.xml'] || new Uint8Array());
+  const escapedName = sheetName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const relationId = workbookXml.match(new RegExp(`<sheet\\b(?=[^>]*\\bname="${escapedName}")(?=[^>]*\\br:id="([^"]+)")[^>]*\\/?>`))?.[1];
+  if (!relationId) return '';
+  const relationships = new TextDecoder().decode(archive['xl/_rels/workbook.xml.rels'] || new Uint8Array());
+  const target = relationships.match(new RegExp(`<Relationship\\b(?=[^>]*\\bId="${relationId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}")(?=[^>]*\\bTarget="([^"]+)")[^>]*/>`))?.[1];
+  if (!target) return '';
+  return path.posix.normalize(target.startsWith('/') ? target.slice(1) : path.posix.join('xl', target));
+}
+
+function evidenceContentWorksheetPath(archive) {
+  return worksheetPath(archive, 'EvidenceContent');
+}
+
+function blankEvidenceContentSheet() {
+  return new TextEncoder().encode('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>EvidenceId</t></is></c><c r="B1" t="inlineStr"><is><t>ChunkIndex</t></is></c><c r="C1" t="inlineStr"><is><t>Base64Chunk</t></is></c></row></sheetData></worksheet>');
+}
+
+async function readWorkbook(filePath, { includeEvidenceContent = false } = {}) {
+  const bytes = new Uint8Array(await readFileBytes(filePath));
+  const metadata = unzipSync(bytes, {
+    filter: ({ name }) => name === 'xl/workbook.xml' || name === 'xl/_rels/workbook.xml.rels',
+  });
+  const contentPath = evidenceContentWorksheetPath(metadata);
+  const legacyPaymentEvidencePath = worksheetPath(metadata, 'Payment Evidence');
+  const pathsToBlank = new Set([legacyPaymentEvidencePath, includeEvidenceContent ? '' : contentPath].filter(Boolean));
+  if (!pathsToBlank.size) return readExcelFile(Buffer.from(bytes));
+  const filtered = unzipSync(bytes, { filter: ({ name }) => !pathsToBlank.has(name) });
+  for (const sheetPath of pathsToBlank) filtered[sheetPath] = blankEvidenceContentSheet();
+  return readExcelFile(Buffer.from(zipSync(filtered)));
+}
+
+async function writeWorkbookWithInlineEvidenceContent(filePath) {
+  const archive = unzipSync(new Uint8Array(await readFileBytes(filePath)));
+  const contentPath = evidenceContentWorksheetPath(archive);
+  const sharedStringsPath = 'xl/sharedStrings.xml';
+  const sharedStringsXml = new TextDecoder().decode(archive[sharedStringsPath] || new Uint8Array());
+  if (!contentPath || !sharedStringsXml) return;
+
+  const sharedStrings = [...sharedStringsXml.matchAll(/<si\b[^>]*>[\s\S]*?<\/si>/g)].map((match) => match[0]);
+  const contentXml = new TextDecoder().decode(archive[contentPath] || new Uint8Array());
+  const contentCells = [];
+  const candidates = new Set();
+  const contentCellPattern = /<c\b([^>]*\br="C\d+"[^>]*\bt="s"[^>]*)>([\s\S]*?)<\/c>/g;
+  for (const match of contentXml.matchAll(contentCellPattern)) {
+    const index = Number(match[2].match(/<v>(\d+)<\/v>/)?.[1]);
+    const value = sharedStrings[index]?.match(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/)?.[1] || '';
+    if (/^[A-Za-z0-9+/]+={0,2}$/.test(value) && value.length <= 30_000) {
+      contentCells.push({ full: match[0], ref: match[1].match(/\br="([^"]+)"/)?.[1], index, value });
+      candidates.add(index);
+    }
+  }
+  if (!contentCells.length) return;
+
+  const outsideReferences = new Set();
+  for (const [name, bytes] of Object.entries(archive)) {
+    if (!name.startsWith('xl/worksheets/') || !name.endsWith('.xml') || name === contentPath) continue;
+    const xml = new TextDecoder().decode(bytes);
+    for (const match of xml.matchAll(/<c\b[^>]*\bt="s"[^>]*><v>(\d+)<\/v><\/c>/g)) outsideReferences.add(Number(match[1]));
+  }
+  const removed = new Set([...candidates].filter((index) => !outsideReferences.has(index)));
+  const remap = new Map();
+  let nextIndex = 0;
+  sharedStrings.forEach((value, index) => {
+    if (!removed.has(index)) remap.set(index, nextIndex++);
+  });
+
+  for (const [name, bytes] of Object.entries(archive)) {
+    if (!name.startsWith('xl/worksheets/') || !name.endsWith('.xml')) continue;
+    let xml = new TextDecoder().decode(bytes);
+    if (name === contentPath) {
+      for (const cell of contentCells) {
+        const escaped = cell.value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const replacement = `<c r="${cell.ref}" t="inlineStr"><is><t xml:space="preserve">${escaped}</t></is></c>`;
+        xml = xml.replace(cell.full, replacement);
+      }
+    }
+    xml = xml.replace(/<c\b([^>]*\bt="s"[^>]*)><v>(\d+)<\/v><\/c>/g, (cell, attributes, oldIndexText) => {
+      const oldIndex = Number(oldIndexText);
+      if (name === contentPath && candidates.has(oldIndex)) {
+        const contentCell = contentCells.find((item) => item.index === oldIndex);
+        if (contentCell) {
+          const escaped = contentCell.value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          return `<c r="${contentCell.ref}" t="inlineStr"><is><t xml:space="preserve">${escaped}</t></is></c>`;
+        }
+      }
+      const mappedIndex = remap.get(oldIndex);
+      return mappedIndex === undefined ? cell : `<c${attributes.replace(/\bt="s"/, 't="s"')}><v>${mappedIndex}</v></c>`;
+    });
+    archive[name] = new TextEncoder().encode(xml);
+  }
+
+  const keptItems = sharedStrings.filter((_, index) => !removed.has(index));
+  const opening = sharedStringsXml.match(/<sst\b[^>]*>/)?.[0] || '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">';
+  const convertedReferences = contentCells.length;
+  const updatedOpening = opening
+    .replace(/\bcount="(\d+)"/, (_, value) => `count="${Math.max(0, Number(value) - convertedReferences)}"`)
+    .replace(/\buniqueCount="(\d+)"/, (_, value) => `uniqueCount="${keptItems.length}"`);
+  archive[sharedStringsPath] = new TextEncoder().encode(`${sharedStringsXml.slice(0, sharedStringsXml.indexOf(opening))}${updatedOpening}${keptItems.join('')}</sst>`);
+  await writeFileBytes(filePath, Buffer.from(zipSync(archive)));
 }
 
 function nextId(prefix, key, records) {
@@ -292,7 +433,6 @@ function publicMaintenance(record) {
     date: record.createdDate,
     method: 'Maintenance',
     reference: record.reference || '',
-    evidenceFile: record.evidenceFile || '',
   };
 }
 
@@ -319,18 +459,20 @@ export class ExcelTreasuryRepository {
         try {
           await rename(this.backupPath, this.filePath);
         } catch {
-          await this.writeFile({ owners: [], expenses: [], maintenance: [], financialYears: [], income: [], paymentEvidence: [] });
+          await this.writeFile({ owners: [], expenses: [], maintenance: [], financialYears: [], income: [], evidence: [], evidenceContent: [], evidenceMapping: [] });
         }
       }
       await rm(this.tempPath, { force: true });
+      const workbook = await readWorkbook(this.filePath);
       const data = await this.readFile();
-      const workbook = await readExcelFile(this.filePath);
       const ownerHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.owners.name)?.data[0] || []).map((value) => String(value ?? '').trim());
       const maintenanceHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.maintenance.name)?.data[0] || []).map((value) => String(value ?? '').trim());
       const expenseHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.expenses.name)?.data[0] || []).map((value) => String(value ?? '').trim());
       const financialYearHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.financialYears.name)?.data[0] || []).map((value) => String(value ?? '').trim());
       const incomeHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.income.name)?.data[0] || []).map((value) => String(value ?? '').trim());
-      const paymentEvidenceHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.paymentEvidence.name)?.data[0] || []).map((value) => String(value ?? '').trim());
+      const evidenceHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.evidence.name)?.data[0] || []).map((value) => String(value ?? '').trim());
+      const evidenceContentHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.evidenceContent.name)?.data[0] || []).map((value) => String(value ?? '').trim());
+      const evidenceMappingHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.evidenceMapping.name)?.data[0] || []).map((value) => String(value ?? '').trim());
       for (const owner of data.owners) {
         owner.role = String(owner.role || '').trim().toLowerCase() === 'admin' ? 'Admin' : 'Member';
       }
@@ -339,47 +481,61 @@ export class ExcelTreasuryRepository {
       }
       for (const payment of data.maintenance) {
         payment.financialYear = maintenanceFinancialYear(payment);
-        payment.evidenceName = String(payment.evidenceName || '').trim();
-        payment.evidenceName2 = String(payment.evidenceName2 || '').trim();
-        payment.evidenceFile2 = String(payment.evidenceFile2 || '').trim();
         payment.paidAmount = payment.paidAmount ?? '';
         payment.remarks = String(payment.remarks || '').trim();
       }
       for (const income of data.income || []) {
         income.quarter = String(income.quarter || '').trim() || incomeQuarterFromDate(income.incomeDate);
         income.approvalComments = String(income.approvalComments || '').trim();
-        income.evidenceName = String(income.evidenceName || '').trim();
-        income.evidenceFile = String(income.evidenceFile || '').trim();
-        income.evidenceName2 = String(income.evidenceName2 || '').trim();
-        income.evidenceFile2 = String(income.evidenceFile2 || '').trim();
-      }
-      for (const expense of data.expenses || []) {
-        expense.attachmentName2 = String(expense.attachmentName2 || '').trim();
-        expense.attachmentFile2 = String(expense.attachmentFile2 || '').trim();
-        expense.paymentEvidenceName = String(expense.paymentEvidenceName || '').trim();
-        expense.paymentEvidenceFile = String(expense.paymentEvidenceFile || '').trim();
-        expense.paymentEvidenceName2 = String(expense.paymentEvidenceName2 || '').trim();
-        expense.paymentEvidenceFile2 = String(expense.paymentEvidenceFile2 || '').trim();
       }
       const schemaChanged = !SHEETS.owners.headers.every((header, index) => ownerHeaders[index] === header) || ownerHeaders.length !== SHEETS.owners.headers.length;
       const maintenanceSchemaChanged = !SHEETS.maintenance.headers.every((header, index) => maintenanceHeaders[index] === header) || maintenanceHeaders.length !== SHEETS.maintenance.headers.length;
       const expenseSchemaChanged = !SHEETS.expenses.headers.every((header, index) => expenseHeaders[index] === header) || expenseHeaders.length !== SHEETS.expenses.headers.length;
       const financialYearSchemaChanged = financialYearHeaders.length !== SHEETS.financialYears.headers.length || !SHEETS.financialYears.headers.every((header, index) => financialYearHeaders[index] === header);
       const incomeSchemaChanged = incomeHeaders.length !== SHEETS.income.headers.length || !SHEETS.income.headers.every((header, index) => incomeHeaders[index] === header);
-      const paymentEvidenceSchemaChanged = paymentEvidenceHeaders.length !== SHEETS.paymentEvidence.headers.length || !SHEETS.paymentEvidence.headers.every((header, index) => paymentEvidenceHeaders[index] === header);
-      if (schemaChanged || maintenanceSchemaChanged || expenseSchemaChanged || financialYearSchemaChanged || incomeSchemaChanged || paymentEvidenceSchemaChanged) await this.writeFile(data);
+      const evidenceSchemaChanged = evidenceHeaders.length !== SHEETS.evidence.headers.length || !SHEETS.evidence.headers.every((header, index) => evidenceHeaders[index] === header);
+      const evidenceContentSchemaChanged = evidenceContentHeaders.length !== SHEETS.evidenceContent.headers.length || !SHEETS.evidenceContent.headers.every((header, index) => evidenceContentHeaders[index] === header);
+      const evidenceMappingSchemaChanged = evidenceMappingHeaders.length !== SHEETS.evidenceMapping.headers.length || !SHEETS.evidenceMapping.headers.every((header, index) => evidenceMappingHeaders[index] === header);
+      const worksheetSchemaChanged = workbook.length !== Object.keys(SHEETS).length;
+      const schemaNeedsMigration = worksheetSchemaChanged || schemaChanged || maintenanceSchemaChanged || expenseSchemaChanged || financialYearSchemaChanged || incomeSchemaChanged || evidenceSchemaChanged || evidenceContentSchemaChanged || evidenceMappingSchemaChanged;
+      if (schemaNeedsMigration) {
+        await this.backupBeforeEvidenceMigration();
+        const migrationData = await this.readFile(true);
+        for (const key of Object.keys(SHEETS)) {
+          if (key !== 'evidenceContent') migrationData[key] = data[key];
+        }
+        await this.writeFile(migrationData);
+      }
       return data;
     });
   }
 
-  async readFile() {
-    const sheets = await readExcelFile(this.filePath);
+  async backupBeforeEvidenceMigration() {
+    const backupDirectory = path.resolve(process.env.EVIDENCE_BACKUP_DIRECTORY || this.evidenceBackupDirectory || path.dirname(this.filePath));
+    await mkdir(backupDirectory, { recursive: true });
+    const workbookName = path.basename(this.filePath, path.extname(this.filePath));
+    const extension = path.extname(this.filePath) || '.xlsx';
+    const backupPath = path.join(backupDirectory, `${workbookName}.before-evidence-cleanup-${new Date().toISOString().replace(/[:.]/g, '-')}${extension}`);
+    await copyFile(this.filePath, backupPath);
+    const [source, backup] = await Promise.all([readFileBytes(this.filePath), readFileBytes(backupPath)]);
+    if (source.length !== backup.length || createHash('sha256').update(source).digest('hex') !== createHash('sha256').update(backup).digest('hex')) {
+      throw new Error(`Evidence migration backup verification failed: ${backupPath}`);
+    }
+    return backupPath;
+  }
+
+  async readFile(includeEvidenceContent = false) {
+    const sheets = await readWorkbook(this.filePath, { includeEvidenceContent });
     const byName = new Map(sheets.map((sheet) => [sheet.sheet, sheet.data]));
     const result = {};
     for (const [key, definition] of Object.entries(SHEETS)) {
+      if (key === 'evidenceContent' && !includeEvidenceContent) {
+        result[key] = [];
+        continue;
+      }
       const rows = byName.get(definition.name);
       if (!rows) {
-        if (key === 'financialYears' || key === 'income' || key === 'paymentEvidence') {
+        if (key === 'financialYears' || key === 'income' || key === 'evidence' || key === 'evidenceContent' || key === 'evidenceMapping') {
           result[key] = [];
           continue;
         }
@@ -401,6 +557,7 @@ export class ExcelTreasuryRepository {
       stickyRowsCount: 1,
     }));
     await writeExcelFile(sheets).toFile(this.tempPath);
+    await writeWorkbookWithInlineEvidenceContent(this.tempPath);
     try {
       await rename(this.filePath, this.backupPath);
     } catch (error) {
@@ -423,38 +580,263 @@ export class ExcelTreasuryRepository {
     return this.runExclusive(() => this.readFile());
   }
 
-  async readPaymentEvidenceData(evidenceId) {
-    const data = await this.read();
-    const chunks = (data.paymentEvidence || [])
-      .filter((item) => item.evidenceId === String(evidenceId))
-      .sort((left, right) => Number(left.chunkIndex) - Number(right.chunkIndex));
-    if (!chunks.length) return null;
-    const chunkCount = Number(chunks[0].chunkCount);
-    if (!Number.isInteger(chunkCount) || chunkCount !== chunks.length
-      || chunks.some((chunk, index) => Number(chunk.chunkIndex) !== index
-        || Number(chunk.chunkCount) !== chunkCount
-        || chunk.fileName !== chunks[0].fileName
-        || chunk.mediaType !== chunks[0].mediaType)) {
-      throw new Error('Stored payment evidence is incomplete or invalid.');
+  evidenceAccess(data, moduleName, referenceId, user, write = false) {
+    const record = evidenceReference(data, moduleName, referenceId);
+    if (!record) throw Object.assign(new Error('The evidence transaction was not found.'), { status: 404 });
+    const role = String(user.app_metadata?.role || '');
+    const ownerId = String(user.app_metadata?.ownerId || user.id || '');
+    const scopeOwnerId = evidenceOwnerId(data, moduleName, record);
+    if (role !== 'admin' && (role !== 'owner' || !ownerId || ownerId !== scopeOwnerId)) {
+      throw Object.assign(new Error('You do not have access to this transaction evidence.'), { status: 403 });
     }
-    return {
-      fileName: chunks[0].fileName,
-      mediaType: chunks[0].mediaType,
-      dataBase64: chunks.map((chunk) => chunk.base64Chunk).join(''),
-    };
+    if (write && (role !== 'admin' && !canWriteModuleEvidence(moduleName, record))) {
+      throw Object.assign(new Error('Evidence cannot be changed for this transaction in its current status.'), { status: 403 });
+    }
+    if (write && moduleName === EVIDENCE_MODULES.OWNER && role !== 'admin') {
+      throw Object.assign(new Error('Administrator access is required to change Owner evidence.'), { status: 403 });
+    }
+    return { record, scopeOwnerId };
   }
 
-  async removePaymentEvidenceData(evidenceId) {
+  async getEvidence(moduleName, referenceId, user) {
+    const data = await this.read();
+    this.evidenceAccess(data, moduleName, referenceId, user);
+    const evidences = new Map((data.evidence || []).map((item) => [String(item.evidenceId), item]));
+    return (data.evidenceMapping || [])
+      .filter((mapping) => mapping.isActive && mapping.moduleName === moduleName && mapping.referenceId === String(referenceId))
+      .map((mapping) => {
+        const evidence = evidences.get(String(mapping.evidenceId));
+        if (!evidence || !evidence.isActive) throw new Error('An active evidence association is incomplete.');
+        return {
+          mappingId: mapping.mappingId,
+          evidenceId: evidence.evidenceId,
+          fileName: evidence.fileName,
+          fileExtension: evidence.fileExtension,
+          mimeType: evidence.mimeType,
+          fileSize: Number(evidence.fileSize),
+          evidenceType: mapping.evidenceType,
+          description: mapping.description,
+          createdDate: evidence.createdDate,
+          createdBy: evidence.createdBy,
+        };
+      });
+  }
+
+  async getEvidenceMapping(mappingId, user) {
+    const data = await this.read();
+    const mapping = (data.evidenceMapping || []).find((item) => item.mappingId === String(mappingId) && item.isActive);
+    if (!mapping) throw Object.assign(new Error('Evidence association not found.'), { status: 404 });
+    this.evidenceAccess(data, mapping.moduleName, mapping.referenceId, user);
+    return { ...mapping };
+  }
+
+  async getEvidenceMetadata(evidenceId, user) {
+    const data = await this.read();
+    const evidence = (data.evidence || []).find((item) => item.evidenceId === String(evidenceId) && item.isActive);
+    if (!evidence) throw Object.assign(new Error('Evidence not found.'), { status: 404 });
+    const mappings = (data.evidenceMapping || []).filter((item) => item.isActive && item.evidenceId === evidence.evidenceId);
+    for (const mapping of mappings) {
+      try {
+        this.evidenceAccess(data, mapping.moduleName, mapping.referenceId, user);
+        return {
+          evidenceId: evidence.evidenceId,
+          fileName: evidence.fileName,
+          fileExtension: evidence.fileExtension,
+          mimeType: evidence.mimeType,
+          fileSize: Number(evidence.fileSize),
+        };
+      } catch (error) {
+        if (error.status !== 403 && error.status !== 404) throw error;
+      }
+    }
+    throw Object.assign(new Error('Evidence not found.'), { status: 404 });
+  }
+
+  async getEvidenceCounts(moduleName, referenceIds, user) {
+    if (!Array.isArray(referenceIds) || referenceIds.length > 500) {
+      throw Object.assign(new Error('Request no more than 500 evidence counts at a time.'), { status: 400 });
+    }
+    const data = await this.read();
+    const counts = {};
+    for (const referenceId of new Set(referenceIds.map(String))) {
+      this.evidenceAccess(data, moduleName, referenceId, user);
+      counts[referenceId] = (data.evidenceMapping || [])
+        .filter((mapping) => mapping.isActive && mapping.moduleName === moduleName && mapping.referenceId === referenceId)
+        .length;
+    }
+    return counts;
+  }
+
+  async addEvidence({ moduleName, referenceId, evidenceType, description = '', prepared, replaceMappingId = '', user }) {
     return this.transaction((data) => {
-      const before = (data.paymentEvidence || []).length;
-      data.paymentEvidence = (data.paymentEvidence || []).filter((item) => item.evidenceId !== String(evidenceId));
-      return before - data.paymentEvidence.length;
+      const { scopeOwnerId } = this.evidenceAccess(data, moduleName, referenceId, user, true);
+      if (!Array.isArray(prepared) || !prepared.length || prepared.length > MAX_EVIDENCE_FILES_PER_TRANSACTION) {
+        throw Object.assign(new Error(`Choose between 1 and ${MAX_EVIDENCE_FILES_PER_TRANSACTION} evidence files.`), { status: 400 });
+      }
+      const previousMapping = replaceMappingId
+        ? (data.evidenceMapping || []).find((mapping) => mapping.mappingId === String(replaceMappingId) && mapping.isActive)
+        : null;
+      if (replaceMappingId && (!previousMapping || previousMapping.moduleName !== moduleName || previousMapping.referenceId !== String(referenceId))) {
+        throw Object.assign(new Error('The evidence association to replace was not found.'), { status: 404 });
+      }
+      const currentCount = (data.evidenceMapping || []).filter((mapping) => mapping.isActive
+        && mapping.moduleName === moduleName && mapping.referenceId === String(referenceId)).length;
+      if (currentCount - Number(Boolean(previousMapping)) + prepared.length > MAX_EVIDENCE_FILES_PER_TRANSACTION) {
+        throw Object.assign(new Error(`This transaction cannot have more than ${MAX_EVIDENCE_FILES_PER_TRANSACTION} active evidence files.`), { status: 400 });
+      }
+      const selectedType = clean(evidenceType || EVIDENCE_TYPES.SUPPORTING, 80);
+      if (!Object.values(EVIDENCE_TYPES).includes(selectedType)) {
+        throw Object.assign(new Error('Choose a supported evidence category.'), { status: 400 });
+      }
+      const now = new Date().toISOString();
+      const actor = evidenceActor(user);
+      const metadata = new Map((data.evidence || []).map((item) => [String(item.evidenceId), item]));
+      const newMappings = [];
+      for (const item of prepared) {
+        const candidate = item.evidence;
+        if (!candidate?.evidenceId || !/^[a-f0-9-]{36}$/i.test(candidate.evidenceId)
+          || !/^[a-f0-9]{64}$/i.test(candidate.fileHash) || Number(candidate.fileSize) < 1
+          || !Array.isArray(item.chunks) || !item.chunks.length
+          || item.chunks.some((chunk) => typeof chunk !== 'string' || chunk.length > 30_000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(chunk))) {
+          throw Object.assign(new Error('The evidence upload is incomplete.'), { status: 400 });
+        }
+        let existingEvidence;
+        for (const evidence of data.evidence || []) {
+          if (!evidence.isActive || evidence.fileHash !== candidate.fileHash) continue;
+          const activeMapping = (data.evidenceMapping || []).find((mapping) => {
+            if (!mapping.isActive || mapping.evidenceId !== evidence.evidenceId) return false;
+            const linkedRecord = evidenceReference(data, mapping.moduleName, mapping.referenceId);
+            return linkedRecord && evidenceOwnerId(data, mapping.moduleName, linkedRecord) === scopeOwnerId;
+          });
+          if (activeMapping) {
+            existingEvidence = evidence;
+            break;
+          }
+        }
+        if (!existingEvidence) {
+          data.evidence.push(candidate);
+          for (const [chunkIndex, base64Chunk] of item.chunks.entries()) {
+            data.evidenceContent.push({ evidenceId: candidate.evidenceId, chunkIndex, base64Chunk });
+          }
+          existingEvidence = candidate;
+        }
+        const mapping = {
+          mappingId: randomUUID(),
+          evidenceId: existingEvidence.evidenceId,
+          moduleName,
+          referenceId: String(referenceId),
+          evidenceType: selectedType,
+          description: clean(description, 500),
+          isActive: true,
+          createdDate: now,
+          createdBy: actor,
+          modifiedDate: now,
+          modifiedBy: actor,
+        };
+        data.evidenceMapping.push(mapping);
+        newMappings.push(mapping);
+      }
+      if (previousMapping) {
+        previousMapping.isActive = false;
+        previousMapping.modifiedDate = now;
+        previousMapping.modifiedBy = actor;
+        const priorEvidence = metadata.get(String(previousMapping.evidenceId));
+        if (priorEvidence && !(data.evidenceMapping || []).some((mapping) => mapping.isActive && mapping.evidenceId === priorEvidence.evidenceId)) {
+          priorEvidence.isActive = false;
+          priorEvidence.modifiedDate = now;
+          priorEvidence.modifiedBy = actor;
+        }
+      }
+      const evidenceById = new Map((data.evidence || []).map((item) => [String(item.evidenceId), item]));
+      return newMappings.map((mapping) => {
+        const evidence = evidenceById.get(String(mapping.evidenceId));
+        return {
+          mappingId: mapping.mappingId,
+          evidenceId: evidence.evidenceId,
+          fileName: evidence.fileName,
+          fileExtension: evidence.fileExtension,
+          mimeType: evidence.mimeType,
+          fileSize: Number(evidence.fileSize),
+          evidenceType: mapping.evidenceType,
+          description: mapping.description,
+          createdDate: evidence.createdDate,
+          createdBy: evidence.createdBy,
+        };
+      });
     });
+  }
+
+  async removeEvidence(mappingId, user) {
+    return this.transaction((data) => {
+      const mapping = (data.evidenceMapping || []).find((item) => item.mappingId === String(mappingId) && item.isActive);
+      if (!mapping) throw Object.assign(new Error('Evidence association not found.'), { status: 404 });
+      this.evidenceAccess(data, mapping.moduleName, mapping.referenceId, user, true);
+      const now = new Date().toISOString();
+      const actor = evidenceActor(user);
+      mapping.isActive = false;
+      mapping.modifiedDate = now;
+      mapping.modifiedBy = actor;
+      const evidence = (data.evidence || []).find((item) => item.evidenceId === mapping.evidenceId);
+      if (evidence && !(data.evidenceMapping || []).some((item) => item.isActive && item.evidenceId === evidence.evidenceId)) {
+        evidence.isActive = false;
+        evidence.modifiedDate = now;
+        evidence.modifiedBy = actor;
+      }
+      return { mappingId: mapping.mappingId, count: (data.evidenceMapping || []).filter((item) => item.isActive && item.moduleName === mapping.moduleName && item.referenceId === mapping.referenceId).length };
+    });
+  }
+
+  async readEvidenceMappingContent(mappingId, user) {
+    const data = await this.readFile(true);
+    const mapping = (data.evidenceMapping || []).find((item) => item.mappingId === String(mappingId) && item.isActive);
+    if (!mapping) throw Object.assign(new Error('Evidence association not found.'), { status: 404 });
+    this.evidenceAccess(data, mapping.moduleName, mapping.referenceId, user);
+    const evidence = (data.evidence || []).find((item) => item.evidenceId === mapping.evidenceId && item.isActive);
+    return this.readEvidenceContentFromData(data, evidence);
+  }
+
+  async readEvidenceByEvidenceId(evidenceId, user) {
+    const data = await this.readFile(true);
+    const evidence = (data.evidence || []).find((item) => item.evidenceId === String(evidenceId) && item.isActive);
+    if (!evidence) throw Object.assign(new Error('Evidence not found.'), { status: 404 });
+    const mappings = (data.evidenceMapping || []).filter((item) => item.isActive && item.evidenceId === evidence.evidenceId);
+    let authorized = false;
+    for (const mapping of mappings) {
+      try {
+        this.evidenceAccess(data, mapping.moduleName, mapping.referenceId, user);
+        authorized = true;
+        break;
+      } catch (error) {
+        if (error.status !== 403 && error.status !== 404) throw error;
+      }
+    }
+    if (!authorized) throw Object.assign(new Error('Evidence not found.'), { status: 404 });
+    return this.readEvidenceContentFromData(data, evidence);
+  }
+
+  readEvidenceContentFromData(data, evidence) {
+    if (!evidence) throw new Error('Evidence metadata is missing.');
+    const chunks = (data.evidenceContent || [])
+      .filter((item) => item.evidenceId === evidence.evidenceId)
+      .sort((left, right) => Number(left.chunkIndex) - Number(right.chunkIndex));
+    if (!chunks.length || chunks.some((chunk, index) => Number(chunk.chunkIndex) !== index
+      || typeof chunk.base64Chunk !== 'string' || chunk.base64Chunk.length > 30_000
+      || !/^[A-Za-z0-9+/]*={0,2}$/.test(chunk.base64Chunk))) {
+      throw new Error('Stored evidence content is incomplete or invalid.');
+    }
+    const encoded = chunks.map((chunk) => chunk.base64Chunk).join('');
+    const buffer = Buffer.from(encoded, 'base64');
+    if (!buffer.length || buffer.length !== Number(evidence.fileSize)
+      || buffer.toString('base64') !== encoded
+      || createHash('sha256').update(buffer).digest('hex') !== evidence.fileHash) {
+      throw new Error('Stored evidence content failed integrity validation.');
+    }
+    return { fileName: evidence.fileName, mimeType: evidence.mimeType, buffer };
   }
 
   async transaction(update) {
     return this.runExclusive(async () => {
-      const data = await this.readFile();
+      const data = await this.readFile(true);
       const result = await update(data);
       await this.writeFile(data);
       return result;
@@ -637,7 +1019,7 @@ export class ExcelTreasuryRepository {
     });
   }
 
-  async deleteOwner(ownerId) {
+  async deleteOwner(ownerId, user = {}) {
     return this.transaction((data) => {
       const index = data.owners.findIndex((owner) => owner.ownerId === String(ownerId));
       if (index < 0) throw new Error('Owner not found.');
@@ -646,26 +1028,19 @@ export class ExcelTreasuryRepository {
       const mobileNumber = normalizedPhone(owner.mobileNumber);
       const expenseCount = data.expenses.length;
       const maintenanceCount = data.maintenance.length;
-      const deletedExpenseFiles = data.expenses
-        .filter((item) => normalizedPhone(item.requestedBy) === mobileNumber)
-        .flatMap((item) => [item.attachmentFile, item.attachmentFile2, item.evidenceFile]);
-      const deletedExpensePaymentEvidenceFiles = data.expenses
-        .filter((item) => normalizedPhone(item.requestedBy) === mobileNumber)
-        .flatMap((item) => [item.paymentEvidenceFile, item.paymentEvidenceFile2]);
-      const deletedEvidenceFiles = data.maintenance
-        .filter((item) => String(item.ownerId) === String(owner.ownerId))
-        .flatMap((item) => [item.evidenceFile, item.evidenceFile2]);
-      removeExcelPaymentEvidence(data, deletedEvidenceFiles);
-      removeExcelPaymentEvidence(data, deletedExpensePaymentEvidenceFiles);
+      for (const expense of data.expenses.filter((item) => normalizedPhone(item.requestedBy) === mobileNumber)) {
+        deactivateEvidenceMappings(data, EVIDENCE_MODULES.EXPENSE, expense.expenseId, user);
+      }
+      for (const payment of data.maintenance.filter((item) => String(item.ownerId) === String(owner.ownerId))) {
+        deactivateEvidenceMappings(data, EVIDENCE_MODULES.MAINTENANCE, `${payment.ownerId}:${payment.title}:${payment.quarter}`, user);
+      }
+      deactivateEvidenceMappings(data, EVIDENCE_MODULES.OWNER, owner.ownerId, user);
       data.expenses = data.expenses.filter((item) => normalizedPhone(item.requestedBy) !== mobileNumber);
       data.maintenance = data.maintenance.filter((item) => String(item.ownerId) !== String(owner.ownerId));
       return {
         owner: { id: owner.ownerId, name: owner.name },
         deletedExpenses: expenseCount - data.expenses.length,
-        deletedExpenseFiles: uniqueFiles(deletedExpenseFiles),
-        deletedExpensePaymentEvidenceFiles: uniqueFiles(deletedExpensePaymentEvidenceFiles),
         deletedMaintenance: maintenanceCount - data.maintenance.length,
-        deletedEvidenceFiles: uniqueFiles(deletedEvidenceFiles),
       };
     });
   }
@@ -806,14 +1181,7 @@ export class ExcelTreasuryRepository {
         approvedDate: '',
         createdDate: isoDate(),
         comments: clean(input.comments, 1000),
-        evidenceName: clean(input.evidenceName, 160),
-        evidenceFile: clean(input.evidenceFile, 50),
-        evidenceName2: clean(input.evidenceName2, 160),
-        evidenceFile2: clean(input.evidenceFile2, 50),
       };
-      if ([record.evidenceFile, record.evidenceFile2].some((filename) => filename && !isExpenseAttachmentFilename(filename))) {
-        throw new Error('The income evidence file is invalid.');
-      }
       data.income.push(record);
       return { ...record, id: record.incomeId };
     });
@@ -832,26 +1200,11 @@ export class ExcelTreasuryRepository {
       record.quarter = clean(input.quarter, 2) || incomeQuarterFromDate(input.incomeDate) || record.quarter;
       record.incomeDate = clean(input.incomeDate, 10) || incomeDateForQuarter(record.financialYear, record.quarter) || record.incomeDate;
       record.comments = clean(input.comments, 1000);
-      if (input.evidenceName !== undefined) record.evidenceName = clean(input.evidenceName, 160);
-      if (input.evidenceFile !== undefined) record.evidenceFile = clean(input.evidenceFile, 50);
-      if (input.evidenceName2 !== undefined) record.evidenceName2 = clean(input.evidenceName2, 160);
-      if (input.evidenceFile2 !== undefined) record.evidenceFile2 = clean(input.evidenceFile2, 50);
-      if ([record.evidenceFile, record.evidenceFile2].some((filename) => filename && !isExpenseAttachmentFilename(filename))) {
-        throw new Error('The income evidence file is invalid.');
-      }
       if (!record.title || !Number.isFinite(record.amount) || record.amount <= 0) throw new Error('Enter a title and income amount greater than zero.');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(record.incomeDate) || !/^\d{4}-\d{2}$/.test(record.financialYear)) throw new Error('Enter a valid income date and financial year.');
       if (!QUARTERS.includes(record.quarter)) throw new Error('Choose a valid financial quarter.');
       return { ...record, id: record.incomeId };
     });
-  }
-
-  async canAccessIncomeAttachment(filename, user) {
-    if (!isExpenseAttachmentFilename(filename)) return false;
-    const data = await this.read();
-    const record = data.income.find((item) => [item.evidenceFile, item.evidenceFile2].includes(filename));
-    if (!record) return false;
-    return user.app_metadata.role === 'admin' || String(record.requestedBy) === String(user.app_metadata.ownerId || user.id);
   }
 
   async updateIncomeStatus(incomeId, status, comments, user) {
@@ -898,19 +1251,11 @@ export class ExcelTreasuryRepository {
         approvedBy: '',
         requestedBy: normalizedPhone(owner.mobileNumber),
         status: 'Pending',
-        attachmentName: clean(input.attachmentName, 160),
-        attachmentFile: clean(input.attachmentFile, 50),
-        evidenceName: clean(input.attachmentName, 160),
-        evidenceFile: clean(input.attachmentFile, 50),
-        attachmentName2: clean(input.attachmentName2, 160),
-        attachmentFile2: clean(input.attachmentFile2, 50),
         financialYear: recordFinancialYear,
         expenseType,
         expenseTypeDetails,
         paymentNumber: clean(input.paymentNumber, 120),
       };
-      if (expense.attachmentFile && !isExpenseAttachmentFilename(expense.attachmentFile)) throw new Error('The attachment file is invalid.');
-      if (expense.attachmentFile2 && !isExpenseAttachmentFilename(expense.attachmentFile2)) throw new Error('The second attachment file is invalid.');
       data.expenses.push(expense);
       return publicExpense(expense);
     });
@@ -933,7 +1278,6 @@ export class ExcelTreasuryRepository {
       if (!title || !Number.isFinite(amount) || amount <= 0) throw new Error('Enter a title and an amount greater than zero.');
       if (!/^\d{4}-\d{2}$/.test(financialYear)) throw new Error('Enter a valid financial year.');
 
-      const previousAttachmentFiles = uniqueFiles([expense.attachmentFile, expense.attachmentFile2, expense.evidenceFile]);
       expense.title = title;
       expense.description = clean(input.description, 1000);
       expense.comment = clean(input.comment, 1000);
@@ -942,18 +1286,7 @@ export class ExcelTreasuryRepository {
       expense.expenseTypeDetails = expenseTypeDetails;
       expense.paymentNumber = clean(input.paymentNumber, 120);
       expense.financialYear = financialYear;
-      if (input.attachmentName !== undefined) expense.attachmentName = clean(input.attachmentName, 160);
-      if (input.attachmentFile !== undefined) {
-        expense.attachmentFile = clean(input.attachmentFile, 50);
-        expense.evidenceName = expense.attachmentName;
-        expense.evidenceFile = expense.attachmentFile;
-      }
-      if (input.attachmentName2 !== undefined) expense.attachmentName2 = clean(input.attachmentName2, 160);
-      if (input.attachmentFile2 !== undefined) expense.attachmentFile2 = clean(input.attachmentFile2, 50);
-      if ([expense.attachmentFile, expense.attachmentFile2].some((filename) => filename && !isExpenseAttachmentFilename(filename))) {
-        throw new Error('The attachment file is invalid.');
-      }
-      return { expense: publicExpense(expense), previousAttachmentFiles };
+      return { expense: publicExpense(expense) };
     });
   }
 
@@ -963,15 +1296,11 @@ export class ExcelTreasuryRepository {
       if (!expense) throw new Error('Expense request not found.');
       const actor = actorName(user);
       if (status === 'Paid' && ['Approved', 'Paid'].includes(expense.status)) {
-        if (preparedEvidence.length > 2) throw new Error('Choose no more than 2 payment evidence files.');
-        if (preparedEvidence.length) {
-          const previousEvidenceFiles = uniqueFiles([expense.paymentEvidenceFile, expense.paymentEvidenceFile2]);
-          addPreparedPaymentEvidence(data, preparedEvidence);
-          expense.paymentEvidenceName = clean(preparedEvidence[0].evidenceName, 120);
-          expense.paymentEvidenceFile = preparedEvidence[0].evidenceFile;
-          expense.paymentEvidenceName2 = clean(preparedEvidence[1]?.evidenceName, 120);
-          expense.paymentEvidenceFile2 = preparedEvidence[1]?.evidenceFile || '';
-          removeExcelPaymentEvidence(data, previousEvidenceFiles);
+        if (!(data.evidenceMapping || []).some((mapping) => mapping.isActive
+          && mapping.moduleName === EVIDENCE_MODULES.EXPENSE
+          && mapping.referenceId === String(expense.expenseId)
+          && mapping.evidenceType === 'Payment evidence')) {
+          throw Object.assign(new Error('Upload payment evidence before marking this expense as paid.'), { status: 400 });
         }
         expense.status = 'Paid';
         return publicExpense(expense);
@@ -994,26 +1323,9 @@ export class ExcelTreasuryRepository {
       const index = data.expenses.findIndex((item) => item.expenseId === String(expenseId));
       if (index < 0) throw new Error('Expense request not found.');
       const [expense] = data.expenses.splice(index, 1);
-      removeExcelPaymentEvidence(data, [expense.paymentEvidenceFile, expense.paymentEvidenceFile2]);
-      return {
-        id: expense.expenseId,
-        title: expense.title,
-        attachmentFiles: uniqueFiles([expense.attachmentFile, expense.attachmentFile2, expense.evidenceFile]),
-        paymentEvidenceFiles: uniqueFiles([expense.paymentEvidenceFile, expense.paymentEvidenceFile2]),
-      };
+      deactivateEvidenceMappings(data, EVIDENCE_MODULES.EXPENSE, expense.expenseId, { id: 'admin', user_metadata: { full_name: 'Administrator' } });
+      return { id: expense.expenseId, title: expense.title };
     });
-  }
-
-  async canAccessExpenseAttachment(attachmentFile, user) {
-    if (user.app_metadata.role !== 'admin') return false;
-    const data = await this.read();
-    return data.expenses.some((item) => [item.attachmentFile, item.attachmentFile2, item.evidenceFile].includes(attachmentFile));
-  }
-
-  async canAccessExpensePaymentEvidence(evidenceFile, user) {
-    if (user.app_metadata.role !== 'admin') return false;
-    const data = await this.read();
-    return data.expenses.some((item) => [item.paymentEvidenceFile, item.paymentEvidenceFile2].includes(evidenceFile));
   }
 
   async generateQuarterlyMaintenance({ ownerIds, ownerId, phase, quarter, financialYear, quarterlyAmount }, user) {
@@ -1059,10 +1371,6 @@ export class ExcelTreasuryRepository {
           paymentDate: '',
           paymentMethod: '',
           reference: '',
-          evidenceName: '',
-          evidenceFile: '',
-          evidenceName2: '',
-          evidenceFile2: '',
           financialYear: fy,
           paidAmount: '',
           remarks: '',
@@ -1080,9 +1388,12 @@ export class ExcelTreasuryRepository {
       if (!STATUSES.includes(status)) throw new Error('Choose Pending, Pending Approval, Approved, Rejected, or Paid.');
       const record = data.maintenance.find((item) => item.ownerId === String(ownerId) && item.title === String(title) && item.quarter === String(quarter));
       if (!record) throw new Error('Maintenance record not found.');
-      const adminOwnerId = String(user.app_metadata.ownerId || user.id || '');
-      if (adminOwnerId && record.ownerId === adminOwnerId) {
-        throw Object.assign(new Error('You cannot approve or reject your own maintenance payment.'), { status: 403 });
+      assertNotOwnMaintenance(record, user);
+      if (status === 'Paid' && !(data.evidenceMapping || []).some((mapping) => mapping.isActive
+        && mapping.moduleName === EVIDENCE_MODULES.MAINTENANCE
+        && mapping.referenceId === `${record.ownerId}:${record.title}:${record.quarter}`
+        && mapping.evidenceType === 'Payment evidence')) {
+        throw Object.assign(new Error('Add payment evidence before marking this payment as paid.'), { status: 400 });
       }
       record.status = status;
       if (status === 'Paid' && !(Number(record.paidAmount) > 0)) {
@@ -1101,21 +1412,13 @@ export class ExcelTreasuryRepository {
     paidAmount,
     reference,
     remarks,
-    evidenceFile,
-    evidenceName,
-    evidenceFile2,
-    evidenceName2,
-    preparedEvidence = [],
   }, user) {
     this.requireAdmin(user);
     return this.transaction((data) => {
       const record = data.maintenance.find((item) => item.ownerId === String(ownerId) && item.title === String(title) && item.quarter === String(quarter));
       if (!record) throw new Error('Maintenance record not found.');
       if (record.status === 'Paid') throw new Error('Paid maintenance records are read-only.');
-      const adminOwnerId = String(user.app_metadata.ownerId || user.id || '');
-      if (adminOwnerId && record.ownerId === adminOwnerId) {
-        throw Object.assign(new Error('You cannot approve or reject your own maintenance payment.'), { status: 403 });
-      }
+      assertNotOwnMaintenance(record, user);
 
       const normalizedDate = clean(paymentDate, 10);
       const parsedDate = new Date(`${normalizedDate}T00:00:00Z`);
@@ -1128,32 +1431,21 @@ export class ExcelTreasuryRepository {
       if (!Number.isSafeInteger(amountInCents) || amountInCents <= 0 || amountInCents !== dueInCents) {
         throw new Error('Paid amount must equal the full maintenance amount due.');
       }
-      const replacesEvidence = Boolean(evidenceFile || evidenceFile2 || preparedEvidence.length);
-      const finalEvidenceFiles = replacesEvidence
-        ? preparedEvidence.length
-          ? preparedEvidence.map((item) => item.evidenceFile)
-          : [evidenceFile, evidenceFile2].filter(Boolean)
-        : [record.evidenceFile, record.evidenceFile2].filter(Boolean);
-      if (!finalEvidenceFiles.length || finalEvidenceFiles.some((file) => !isEvidenceReference(file))) {
-        throw new Error('Upload valid JPG, PNG, or PDF payment evidence before marking this payment as paid.');
+      const referenceId = `${record.ownerId}:${record.title}:${record.quarter}`;
+      if (!(data.evidenceMapping || []).some((mapping) => mapping.isActive
+        && mapping.moduleName === EVIDENCE_MODULES.MAINTENANCE
+        && mapping.referenceId === referenceId
+        && mapping.evidenceType === 'Payment evidence')) {
+        throw Object.assign(new Error('Add payment evidence before marking this payment as paid.'), { status: 400 });
       }
 
-      const previousEvidenceFiles = uniqueFiles([record.evidenceFile, record.evidenceFile2]);
-      addPreparedPaymentEvidence(data, preparedEvidence);
       record.paymentDate = normalizedDate;
       record.paymentMethod = paymentMethod;
       record.reference = clean(reference, 120);
       record.paidAmount = amountInCents / 100;
       record.remarks = clean(remarks, 500);
-      if (replacesEvidence) {
-        record.evidenceFile = evidenceFile || '';
-        record.evidenceName = clean(evidenceName, 120);
-        record.evidenceFile2 = evidenceFile2 || '';
-        record.evidenceName2 = clean(evidenceName2, 120);
-      }
       record.status = 'Paid';
-      if (replacesEvidence) removeExcelPaymentEvidence(data, previousEvidenceFiles);
-      return { payment: publicMaintenance(record), previousEvidenceFile: previousEvidenceFiles[0] || '', previousEvidenceFiles };
+      return { payment: publicMaintenance(record) };
     });
   }
 
@@ -1165,11 +1457,6 @@ export class ExcelTreasuryRepository {
     paidAmount,
     reference,
     remarks,
-    evidenceFile,
-    evidenceName,
-    evidenceFile2,
-    evidenceName2,
-    preparedEvidence = [],
   }, user) {
     return this.transaction((data) => {
       const ownerId = String(user.app_metadata.ownerId || user.id || '');
@@ -1191,33 +1478,21 @@ export class ExcelTreasuryRepository {
       if (!Number.isSafeInteger(amountInCents) || amountInCents <= 0 || amountInCents !== dueInCents) {
         throw new Error('Paid amount must equal the full maintenance amount due.');
       }
-      const submittedEvidenceFiles = preparedEvidence.length
-        ? preparedEvidence.map((item) => item.evidenceFile)
-        : [evidenceFile, evidenceFile2].filter(Boolean);
-      if (!submittedEvidenceFiles.length || submittedEvidenceFiles.some((file) => !isEvidenceReference(file))) {
-        throw new Error('Upload valid JPG, PNG, or PDF payment evidence before submitting.');
+      const referenceId = `${record.ownerId}:${record.title}:${record.quarter}`;
+      if (!(data.evidenceMapping || []).some((mapping) => mapping.isActive
+        && mapping.moduleName === EVIDENCE_MODULES.MAINTENANCE
+        && mapping.referenceId === referenceId
+        && mapping.evidenceType === 'Payment evidence')) {
+        throw Object.assign(new Error('Add payment evidence before submitting.'), { status: 400 });
       }
-      const previousEvidenceFiles = uniqueFiles([record.evidenceFile, record.evidenceFile2]);
-      addPreparedPaymentEvidence(data, preparedEvidence);
       record.paymentDate = normalizedDate;
       record.paymentMethod = paymentMethod;
       record.reference = clean(reference, 120);
       record.paidAmount = amountInCents / 100;
       record.remarks = clean(remarks, 500);
-      record.evidenceFile = evidenceFile || '';
-      record.evidenceName = clean(evidenceName, 120);
-      record.evidenceFile2 = evidenceFile2 || '';
-      record.evidenceName2 = clean(evidenceName2, 120);
       record.status = 'Pending Approval';
-      removeExcelPaymentEvidence(data, previousEvidenceFiles);
-      return { payment: publicMaintenance(record), previousEvidenceFile: previousEvidenceFiles[0] || '', previousEvidenceFiles };
+      return { payment: publicMaintenance(record) };
     });
-  }
-
-  async canAccessMaintenanceEvidence(evidenceFile, user) {
-    const data = await this.read();
-    return data.maintenance.some((item) => [item.evidenceFile, item.evidenceFile2].includes(evidenceFile)
-      && (user.app_metadata.role === 'admin' || String(item.ownerId) === String(user.app_metadata.ownerId)));
   }
 
   async deleteMaintenance({ ownerId, title, quarter }, user) {
@@ -1226,9 +1501,8 @@ export class ExcelTreasuryRepository {
       const index = data.maintenance.findIndex((item) => item.ownerId === String(ownerId) && item.title === String(title) && item.quarter === String(quarter));
       if (index < 0) throw new Error('Maintenance record not found.');
       const [record] = data.maintenance.splice(index, 1);
-      const evidenceFiles = uniqueFiles([record.evidenceFile, record.evidenceFile2]);
-      removeExcelPaymentEvidence(data, evidenceFiles);
-      return { ...publicMaintenance(record), evidenceFiles };
+      deactivateEvidenceMappings(data, EVIDENCE_MODULES.MAINTENANCE, `${record.ownerId}:${record.title}:${record.quarter}`, user);
+      return publicMaintenance(record);
     });
   }
 }

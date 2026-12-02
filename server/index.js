@@ -4,18 +4,12 @@ import os from 'node:os';
 import { access, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
+import Busboy from 'busboy';
 import { ExcelTreasuryRepository } from './excelRepository.js';
 import { createGoogleDrive } from './googleDrive.js';
 import { GoogleDriveExcelRepository } from './googleDriveExcelRepository.js';
 import { createSessionToken, verifyPassword, verifySessionToken } from './auth.js';
-import {
-  isEvidenceReference,
-  isExcelEvidenceReference,
-  preparePaymentEvidence,
-  readPaymentEvidence,
-  removePaymentEvidence,
-} from './paymentEvidence.js';
-import { isExpenseAttachmentFilename, readExpenseAttachment, removeExpenseAttachment, storeExpenseAttachment } from './expenseAttachments.js';
+import { EvidenceService, MAX_EVIDENCE_FILES_PER_UPLOAD } from './evidenceService.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 dotenv.config({ path: path.join(root, '.env.local') });
@@ -30,9 +24,6 @@ const driveKeyJson = process.env.GOOGLE_SERVICE_ACCOUNT_KEY_JSON || '';
 const workbookPath = driveFileId
   ? path.join(os.tmpdir(), `ssn-treasury-${process.pid}.xlsx`)
   : (process.env.EXCEL_DB_PATH || path.join(root, 'data', 'ssn_treasury.xlsx'));
-const evidenceDirectory = path.join(path.dirname(path.resolve(workbookPath)), 'payment-evidence');
-const expenseAttachmentDirectory = path.join(path.dirname(path.resolve(workbookPath)), 'expense-attachments');
-const incomeAttachmentDirectory = path.join(path.dirname(path.resolve(workbookPath)), 'income-attachments');
 const distPath = path.join(root, 'dist');
 if (process.env.NODE_ENV === 'production' && (!driveFileId || (!driveKeyFile && !driveKeyJson))) {
   throw new Error('Production requires GOOGLE_DRIVE_FILE_ID and GOOGLE_SERVICE_ACCOUNT_KEY_JSON or GOOGLE_SERVICE_ACCOUNT_KEY_FILE.');
@@ -42,8 +33,9 @@ const drive = driveFileId
   ? createGoogleDrive(driveKeyFile, driveKeyJson, root)
   : null;
 const repository = drive
-  ? new GoogleDriveExcelRepository(workbookPath, { drive, fileId: driveFileId })
+  ? new GoogleDriveExcelRepository(workbookPath, { drive, fileId: driveFileId, backupDirectory: path.join(root, 'data') })
   : new ExcelTreasuryRepository(workbookPath);
+const evidenceService = new EvidenceService(repository);
 let repositoryReady = false;
 const ownerLoginAttempts = new Map();
 const airoOrigins = [
@@ -62,7 +54,8 @@ function applyCors(request, response) {
     response.setHeader('Vary', 'Origin');
   }
   response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
-  response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  response.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
 }
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -84,52 +77,49 @@ async function readJson(request) {
   return text ? JSON.parse(text) : {};
 }
 
-function getUploads(body, collectionKey, legacyKey) {
-  const uploads = body[collectionKey] === undefined
-    ? (body[legacyKey] ? [body[legacyKey]] : [])
-    : body[collectionKey];
-  if (!Array.isArray(uploads) || uploads.length > 2) {
-    throw Object.assign(new Error('Choose no more than 2 files.'), { status: 400 });
-  }
-  return uploads;
-}
-
-async function storeExpenseAttachments(uploads, directory) {
-  const stored = [];
-  try {
-    for (const upload of uploads) {
-      stored.push({
-        filename: await storeExpenseAttachment(upload, directory),
-        name: String(upload.originalName || '').slice(0, 160),
-      });
-    }
-    return stored;
-  } catch (error) {
-    for (const attachment of stored) {
-      try {
-        await removeExpenseAttachment(attachment.filename, directory);
-      } catch (cleanupError) {
-        console.error('Could not remove unreferenced expense attachment:', cleanupError);
-      }
-    }
-    throw error;
-  }
-}
-
-function prepareMaintenanceEvidenceFiles(uploads) {
-  return uploads.map(preparePaymentEvidence);
-}
-
-async function removeReplacedFiles(previousFiles, currentFiles, removeFile, label) {
-  const current = new Set(currentFiles.filter(Boolean));
-  for (const filename of new Set(previousFiles.filter(Boolean))) {
-    if (current.has(filename)) continue;
+async function readEvidenceMultipart(request, maxFiles = MAX_EVIDENCE_FILES_PER_UPLOAD) {
+  const maxFileBytes = Number(process.env.EVIDENCE_MAX_PDF_BYTES) || 10 * 1024 * 1024;
+  const fields = {};
+  const files = [];
+  let failure;
+  return new Promise((resolve, reject) => {
+    let parser;
     try {
-      await removeFile(filename);
-    } catch (cleanupError) {
-      console.error(`Could not remove replaced ${label}:`, cleanupError);
+      parser = Busboy({
+        headers: request.headers,
+        limits: { files: maxFiles, fields: 8, fieldSize: 2048, fileSize: maxFileBytes },
+      });
+    } catch (error) {
+      reject(Object.assign(new Error('Evidence uploads require multipart/form-data.'), { status: 400, cause: error }));
+      return;
     }
-  }
+    parser.on('field', (name, value, info) => {
+      if (info.valueTruncated) failure = Object.assign(new Error('Evidence upload fields are too large.'), { status: 400 });
+      fields[name] = value;
+    });
+    parser.on('file', (fieldName, stream, info) => {
+      const chunks = [];
+      let size = 0;
+      stream.on('limit', () => { failure = Object.assign(new Error('An evidence file exceeds the configured file size limit.'), { status: 413 }); });
+      stream.on('data', (chunk) => {
+        size += chunk.length;
+        if (size <= maxFileBytes) chunks.push(chunk);
+      });
+      stream.on('end', () => {
+        if (info.filename) files.push({
+          fieldName,
+          originalName: info.filename,
+          mimeType: info.mimeType,
+          buffer: Buffer.concat(chunks),
+        });
+      });
+    });
+    parser.on('filesLimit', () => { failure = Object.assign(new Error(`Choose no more than ${maxFiles} evidence files.`), { status: 400 }); });
+    parser.on('fieldsLimit', () => { failure = Object.assign(new Error('Evidence upload contains too many fields.'), { status: 400 }); });
+    parser.on('error', (error) => reject(Object.assign(error, { status: 400 })));
+    parser.on('close', () => failure ? reject(failure) : resolve({ fields, files }));
+    request.pipe(parser);
+  });
 }
 
 async function verifyUser(request) {
@@ -233,97 +223,89 @@ async function authSession(request, response) {
   }
 }
 
-async function servePaymentEvidence(request, response) {
-  if (request.method !== 'GET') return sendJson(response, 404, { error: 'Route not found.' });
-  let filename = '';
-  try {
-    filename = decodeURIComponent(request.url?.match(/^\/api\/maintenance\/evidence\/([^/?]+)$/)?.[1] || '');
-  } catch {
-    return sendJson(response, 404, { error: 'Evidence file not found.' });
-  }
-  if (!isEvidenceReference(filename)) return sendJson(response, 404, { error: 'Evidence file not found.' });
+function evidenceContentDisposition(fileName, disposition) {
+  const fallback = String(fileName || 'evidence')
+    .replace(/[^\x20-\x7e]|["\\;]/g, '_')
+    .slice(0, 120) || 'evidence';
+  return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(fileName || 'evidence')}`;
+}
+
+async function serveEvidenceContent(request, response, evidenceId, disposition) {
   try {
     const user = await verifyUser(request);
-    if (!await repository.canAccessMaintenanceEvidence(filename, user)) return sendJson(response, 404, { error: 'Evidence file not found.' });
-    const evidence = await readPaymentEvidence(filename, repository, evidenceDirectory, drive);
+    const evidence = await repository.readEvidenceByEvidenceId(evidenceId, user);
     response.writeHead(200, {
-      'Content-Type': evidence.mediaType,
+      'Content-Type': evidence.mimeType,
       'Content-Length': evidence.buffer.length,
-      'Content-Disposition': `inline; filename="${path.basename(evidence.filename || 'payment-evidence')}"`,
+      'Content-Disposition': evidenceContentDisposition(evidence.fileName, disposition),
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
     });
-    return response.end(evidence.buffer);
+    response.end(evidence.buffer);
   } catch (error) {
-    return sendJson(response, error.status || 404, { error: error.status ? error.message : 'Evidence file not found.' });
+    sendJson(response, error.status || 404, { error: error.status ? error.message : 'Evidence file not found.' });
   }
 }
 
-async function serveIncomeAttachment(request, response) {
-  if (request.method !== 'GET') return sendJson(response, 404, { error: 'Route not found.' });
-  const filename = request.url?.match(/^\/api\/income\/attachments\/([^/?]+)$/)?.[1] || '';
-  if (!isExpenseAttachmentFilename(filename)) return sendJson(response, 404, { error: 'Attachment not found.' });
+async function evidenceApi(request, response) {
   try {
     const user = await verifyUser(request);
-    if (!await repository.canAccessIncomeAttachment(filename, user)) return sendJson(response, 404, { error: 'Attachment not found.' });
-    const attachment = await readExpenseAttachment(filename, incomeAttachmentDirectory);
-    const mediaType = filename.endsWith('.pdf') ? 'application/pdf' : filename.endsWith('.jpg') ? 'image/jpeg' : filename.endsWith('.png') ? 'image/png' : 'image/webp';
-    response.writeHead(200, { 'Content-Type': mediaType, 'Content-Length': attachment.length, 'Content-Disposition': `inline; filename="${filename}"`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
-    return response.end(attachment);
-  } catch (error) {
-    return sendJson(response, error.status || 404, { error: error.status ? error.message : 'Attachment not found.' });
-  }
-}
-
-async function serveExpenseAttachment(request, response) {
-  if (request.method !== 'GET') return sendJson(response, 404, { error: 'Route not found.' });
-  const filename = request.url?.match(/^\/api\/expenses\/attachments\/([^/?]+)$/)?.[1] || '';
-  if (!isExpenseAttachmentFilename(filename)) return sendJson(response, 404, { error: 'Attachment not found.' });
-  try {
-    const user = await verifyUser(request);
-    if (user.app_metadata.role !== 'admin' || !await repository.canAccessExpenseAttachment(filename, user)) {
-      return sendJson(response, 404, { error: 'Attachment not found.' });
+    const url = new URL(request.url, 'http://localhost');
+    let match = url.pathname.match(/^\/api\/evidence\/module\/([^/]+)\/([^/]+)$/);
+    if (request.method === 'GET' && match) {
+      const [ , moduleName, referenceId ] = match.map((value, index) => index ? decodeURIComponent(value) : value);
+      return sendJson(response, 200, { evidence: await evidenceService.list(moduleName, referenceId, user) });
     }
-    const attachment = await readExpenseAttachment(filename, expenseAttachmentDirectory);
-    const mediaType = filename.endsWith('.pdf') ? 'application/pdf' : filename.endsWith('.jpg') ? 'image/jpeg' : filename.endsWith('.png') ? 'image/png' : 'image/webp';
-    response.writeHead(200, {
-      'Content-Type': mediaType,
-      'Content-Length': attachment.length,
-      'Content-Disposition': `inline; filename="${filename}"`,
-      'Cache-Control': 'private, no-store',
-      'X-Content-Type-Options': 'nosniff',
-    });
-    return response.end(attachment);
-  } catch (error) {
-    return sendJson(response, error.status || 404, { error: error.status ? error.message : 'Attachment not found.' });
-  }
-}
 
-async function serveExpensePaymentEvidence(request, response) {
-  if (request.method !== 'GET') return sendJson(response, 404, { error: 'Route not found.' });
-  let filename = '';
-  try {
-    filename = decodeURIComponent(request.url?.match(/^\/api\/expenses\/payment-evidence\/([^/?]+)$/)?.[1] || '');
-  } catch {
-    return sendJson(response, 404, { error: 'Evidence file not found.' });
-  }
-  if (!isEvidenceReference(filename)) return sendJson(response, 404, { error: 'Evidence file not found.' });
-  try {
-    const user = await verifyUser(request);
-    if (user.app_metadata.role !== 'admin' || !await repository.canAccessExpensePaymentEvidence(filename, user)) {
-      return sendJson(response, 404, { error: 'Evidence file not found.' });
+    if (request.method === 'POST' && url.pathname === '/api/evidence/upload') {
+      const { fields, files } = await readEvidenceMultipart(request);
+      const evidence = await evidenceService.upload({
+        moduleName: String(fields.moduleName || ''),
+        referenceId: String(fields.referenceId || ''),
+        evidenceType: String(fields.evidenceType || ''),
+        description: String(fields.description || ''),
+        files,
+      }, user);
+      return sendJson(response, 201, { evidence });
     }
-    const evidence = await readPaymentEvidence(filename, repository, evidenceDirectory, drive);
-    response.writeHead(200, {
-      'Content-Type': evidence.mediaType,
-      'Content-Length': evidence.buffer.length,
-      'Content-Disposition': `inline; filename="${path.basename(evidence.filename || 'payment-evidence')}"`,
-      'Cache-Control': 'private, no-store',
-      'X-Content-Type-Options': 'nosniff',
-    });
-    return response.end(evidence.buffer);
+
+    if (request.method === 'POST' && url.pathname === '/api/evidence/counts') {
+      const body = await readJson(request);
+      return sendJson(response, 200, {
+        counts: await evidenceService.counts(String(body.moduleName || ''), body.referenceIds, user),
+      });
+    }
+
+    match = url.pathname.match(/^\/api\/evidence\/mapping\/([^/]+)\/replace$/);
+    if (request.method === 'PUT' && match) {
+      const mappingId = decodeURIComponent(match[1]);
+      const { fields, files } = await readEvidenceMultipart(request, 1);
+      if (files.length !== 1) throw Object.assign(new Error('Choose exactly one replacement file.'), { status: 400 });
+      const evidence = await evidenceService.replace(mappingId, {
+        file: files[0],
+        evidenceType: String(fields.evidenceType || ''),
+        description: String(fields.description || ''),
+      }, user);
+      return sendJson(response, 200, { evidence });
+    }
+
+    match = url.pathname.match(/^\/api\/evidence\/mapping\/([^/]+)$/);
+    if (request.method === 'DELETE' && match) {
+      return sendJson(response, 200, await evidenceService.remove(decodeURIComponent(match[1]), user));
+    }
+
+    match = url.pathname.match(/^\/api\/evidence\/([^/]+)\/(preview|download)$/);
+    if (request.method === 'GET' && match) {
+      return serveEvidenceContent(request, response, decodeURIComponent(match[1]), match[2] === 'preview' ? 'inline' : 'attachment');
+    }
+
+    match = url.pathname.match(/^\/api\/evidence\/([^/]+)$/);
+    if (request.method === 'GET' && match) {
+      return sendJson(response, 200, { evidence: await repository.getEvidenceMetadata(decodeURIComponent(match[1]), user) });
+    }
+    return sendJson(response, 404, { error: 'Evidence route not found.' });
   } catch (error) {
-    return sendJson(response, error.status || 404, { error: error.status ? error.message : 'Evidence file not found.' });
+    return sendJson(response, error.status || 400, { error: error.message || 'Evidence operation could not be completed.' });
   }
 }
 
@@ -350,65 +332,12 @@ async function api(request, response) {
       case 'getIncome':
         result = { income: await repository.getIncome(user, body.financialYear || '') };
         break;
-      case 'createIncome':
-      {
-        const uploads = getUploads(body, 'attachments', 'attachment');
-        const stored = await storeExpenseAttachments(uploads, incomeAttachmentDirectory);
-        try {
-          result = { income: await repository.createIncome({
-            ...(body.income || {}),
-            evidenceName: stored[0]?.name || '',
-            evidenceFile: stored[0]?.filename || '',
-            evidenceName2: stored[1]?.name || '',
-            evidenceFile2: stored[1]?.filename || '',
-          }, user) };
-        } catch (error) {
-          for (const attachment of stored) {
-            try {
-              await removeExpenseAttachment(attachment.filename, incomeAttachmentDirectory);
-            } catch (cleanupError) {
-              console.error('Could not remove unreferenced income attachment:', cleanupError);
-            }
-          }
-          throw error;
-        }
+      case 'createIncome': {
+        result = { income: await repository.createIncome(body.income || {}, user) };
         break;
       }
-      case 'updateIncome':
-      {
-        const uploads = getUploads(body, 'attachments', 'attachment');
-        const previousIncome = (await repository.getIncome(user)).find((item) => item.id === String(body.id));
-        const stored = await storeExpenseAttachments(uploads, incomeAttachmentDirectory);
-        const { evidenceName, evidenceFile, evidenceName2, evidenceFile2, ...incomeInput } = body.income || {};
-        try {
-          const income = await repository.updateIncome(body.id, {
-            ...incomeInput,
-            ...(uploads.length ? {
-              evidenceName: stored[0]?.name || '',
-              evidenceFile: stored[0]?.filename || '',
-              evidenceName2: stored[1]?.name || '',
-              evidenceFile2: stored[1]?.filename || '',
-            } : {}),
-          }, user);
-          result = { income };
-          if (uploads.length) {
-            await removeReplacedFiles(
-              [previousIncome?.evidenceFile, previousIncome?.evidenceFile2],
-              [income.evidenceFile, income.evidenceFile2],
-              (filename) => removeExpenseAttachment(filename, incomeAttachmentDirectory),
-              'income attachment',
-            );
-          }
-        } catch (error) {
-          for (const attachment of stored) {
-            try {
-              await removeExpenseAttachment(attachment.filename, incomeAttachmentDirectory);
-            } catch (cleanupError) {
-              console.error('Could not remove unreferenced income attachment:', cleanupError);
-            }
-          }
-          throw error;
-        }
+      case 'updateIncome': {
+        result = { income: await repository.updateIncome(body.id, body.income || {}, user) };
         break;
       }
       case 'updateIncomeStatus':
@@ -442,92 +371,25 @@ async function api(request, response) {
         break;
       case 'deleteOwner':
         requireAdmin(user);
-        result = await repository.deleteOwner(body.id);
-        await Promise.all(result.deletedEvidenceFiles.filter((filename) => !isExcelEvidenceReference(filename))
-          .map((filename) => removePaymentEvidence(filename, repository, evidenceDirectory, drive)));
-        await Promise.all(result.deletedExpensePaymentEvidenceFiles.filter((filename) => !isExcelEvidenceReference(filename))
-          .map((filename) => removePaymentEvidence(filename, repository, evidenceDirectory, drive)));
-        await Promise.all(result.deletedExpenseFiles.map((filename) => removeExpenseAttachment(filename, expenseAttachmentDirectory)));
-        delete result.deletedEvidenceFiles;
-        delete result.deletedExpensePaymentEvidenceFiles;
-        delete result.deletedExpenseFiles;
+        result = await repository.deleteOwner(body.id, user);
         break;
-      case 'createExpense':
-      {
-        const uploads = getUploads(body, 'attachments', 'attachment');
-        const stored = await storeExpenseAttachments(uploads, expenseAttachmentDirectory);
-        try {
-          result = { expense: await repository.createExpense({
-            ...(body.expense || {}),
-            attachmentName: stored[0]?.name || '',
-            attachmentFile: stored[0]?.filename || '',
-            attachmentName2: stored[1]?.name || '',
-            attachmentFile2: stored[1]?.filename || '',
-          }, user) };
-        } catch (error) {
-          for (const attachment of stored) {
-            try {
-              await removeExpenseAttachment(attachment.filename, expenseAttachmentDirectory);
-            } catch (cleanupError) {
-              console.error('Could not remove unreferenced expense attachment:', cleanupError);
-            }
-          }
-          throw error;
-        }
+      case 'createExpense': {
+        result = { expense: await repository.createExpense(body.expense || {}, user) };
         break;
       }
       case 'updateExpense': {
         requireAdmin(user);
-        const uploads = getUploads(body, 'attachments', 'attachment');
-        const stored = await storeExpenseAttachments(uploads, expenseAttachmentDirectory);
-        const { attachmentName, attachmentFile, attachmentName2, attachmentFile2, evidenceName, evidenceFile, ...expenseInput } = body.expense || {};
-        try {
-          const update = await repository.updateExpense(body.id, {
-            ...expenseInput,
-            ...(uploads.length ? {
-              attachmentName: stored[0]?.name || '',
-              attachmentFile: stored[0]?.filename || '',
-              attachmentName2: stored[1]?.name || '',
-              attachmentFile2: stored[1]?.filename || '',
-            } : {}),
-          }, user);
-          await removeReplacedFiles(
-            update.previousAttachmentFiles,
-            [update.expense.attachmentFile, update.expense.attachmentFile2],
-            (filename) => removeExpenseAttachment(filename, expenseAttachmentDirectory),
-            'expense attachment',
-          );
-          result = { expense: update.expense };
-        } catch (error) {
-          for (const attachment of stored) {
-            try {
-              await removeExpenseAttachment(attachment.filename, expenseAttachmentDirectory);
-            } catch (cleanupError) {
-              console.error('Could not remove unreferenced expense attachment:', cleanupError);
-            }
-          }
-          throw error;
-        }
+        result = { expense: await repository.updateExpense(body.id, body.expense || {}, user) };
         break;
       }
       case 'updateExpenseStatus': {
         requireAdmin(user);
-        const uploads = getUploads(body, 'evidenceFiles', 'evidence');
-        if (body.status !== 'Paid' && uploads.length) {
-          throw Object.assign(new Error('Payment evidence can only be uploaded when marking an expense Paid.'), { status: 400 });
-        }
-        const preparedEvidence = uploads.map(preparePaymentEvidence);
-        result = { expense: await repository.updateExpenseStatus(body.id, body.status, body.comment, user, preparedEvidence) };
+        result = { expense: await repository.updateExpenseStatus(body.id, body.status, body.comment, user) };
         break;
       }
       case 'deleteExpense':
         requireAdmin(user);
         result = { deletedExpense: await repository.deleteExpense(body.id) };
-        await Promise.all(result.deletedExpense.attachmentFiles.map((filename) => removeExpenseAttachment(filename, expenseAttachmentDirectory)));
-        await Promise.all(result.deletedExpense.paymentEvidenceFiles.filter((filename) => !isExcelEvidenceReference(filename))
-          .map((filename) => removePaymentEvidence(filename, repository, evidenceDirectory, drive)));
-        delete result.deletedExpense.attachmentFiles;
-        delete result.deletedExpense.paymentEvidenceFiles;
         break;
       case 'saveFinancialYear':
         requireAdmin(user);
@@ -548,44 +410,12 @@ async function api(request, response) {
         if (!['Pending', 'Rejected'].includes(currentPayment.status)) {
           throw Object.assign(new Error('Only pending or rejected maintenance records can be submitted.'), { status: 409 });
         }
-        const evidenceUploads = getUploads(body, 'evidenceFiles', 'evidence');
-        const preparedEvidence = prepareMaintenanceEvidenceFiles(evidenceUploads);
-        const update = await repository.updateOwnerMaintenanceDetails({
-          ...body,
-          evidenceFile: preparedEvidence[0]?.evidenceFile || '',
-          evidenceName: preparedEvidence[0]?.evidenceName || '',
-          evidenceFile2: preparedEvidence[1]?.evidenceFile || '',
-          evidenceName2: preparedEvidence[1]?.evidenceName || '',
-          preparedEvidence,
-        }, user);
-        await removeReplacedFiles(
-          update.previousEvidenceFiles.filter((filename) => !isExcelEvidenceReference(filename)),
-          [update.payment.evidenceFile, update.payment.evidenceFile2],
-          (filename) => removePaymentEvidence(filename, repository, evidenceDirectory, drive),
-          'maintenance evidence',
-        );
-        result = { payment: update.payment };
+        result = { payment: await repository.updateOwnerMaintenanceDetails(body, user) };
         break;
       }
       case 'updateAdminMaintenanceDetails': {
         requireAdmin(user);
-        const evidenceUploads = getUploads(body, 'evidenceFiles', 'evidence');
-        const preparedEvidence = prepareMaintenanceEvidenceFiles(evidenceUploads);
-        const update = await repository.updateAdminMaintenanceDetails({
-          ...body,
-          evidenceFile: preparedEvidence[0]?.evidenceFile || '',
-          evidenceName: preparedEvidence[0]?.evidenceName || '',
-          evidenceFile2: preparedEvidence[1]?.evidenceFile || '',
-          evidenceName2: preparedEvidence[1]?.evidenceName || '',
-          preparedEvidence,
-        }, user);
-        await removeReplacedFiles(
-          update.previousEvidenceFiles.filter((filename) => !isExcelEvidenceReference(filename)),
-          [update.payment.evidenceFile, update.payment.evidenceFile2],
-          (filename) => removePaymentEvidence(filename, repository, evidenceDirectory, drive),
-          'maintenance evidence',
-        );
-        result = { payment: update.payment };
+        result = { payment: await repository.updateAdminMaintenanceDetails(body, user) };
         break;
       }
       case 'updateMaintenanceStatus':
@@ -595,9 +425,6 @@ async function api(request, response) {
       case 'deleteMaintenance':
         requireAdmin(user);
         result = { deletedMaintenance: await repository.deleteMaintenance(body, user) };
-        await Promise.all(result.deletedMaintenance.evidenceFiles.filter((filename) => !isExcelEvidenceReference(filename))
-          .map((filename) => removePaymentEvidence(filename, repository, evidenceDirectory, drive)));
-        delete result.deletedMaintenance.evidenceFiles;
         break;
       default: {
         const error = new Error('Unsupported treasury action.');
@@ -665,10 +492,7 @@ const server = http.createServer((request, response) => {
   if (request.url === '/api/auth/signin') return signIn(request, response);
   if (request.url === '/api/auth/forgot-password') return forgotPassword(request, response);
   if (request.url === '/api/auth/session') return authSession(request, response);
-  if (request.url?.startsWith('/api/maintenance/evidence/')) return servePaymentEvidence(request, response);
-  if (request.url?.startsWith('/api/expenses/payment-evidence/')) return serveExpensePaymentEvidence(request, response);
-  if (request.url?.startsWith('/api/expenses/attachments/')) return serveExpenseAttachment(request, response);
-  if (request.url?.startsWith('/api/income/attachments/')) return serveIncomeAttachment(request, response);
+  if (request.url?.startsWith('/api/evidence/')) return evidenceApi(request, response);
   if (request.url?.startsWith('/api/')) return api(request, response);
   if (request.url === '/api') return api(request, response);
   if (request.method === 'HEAD' && requestPath === '/') {
