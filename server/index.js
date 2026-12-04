@@ -41,6 +41,12 @@ const ownerLoginAttempts = new Map();
 const airoOrigins = [
   'https://psa2lrnjxu.c39.airoapp.ai',
   'https://psa2lrnjxu.preview.c39.airoapp.ai',
+  'https://ssnowa.in',
+  'https://www.ssnowa.in',
+  'https://www.ssnowa.in/',
+  'https://ssnowa.com',
+  'https://www.ssnowa.com',
+  'https://www.ssnowa.com/',
 ];
 const allowedOrigins = new Set([
   ...(process.env.ALLOWED_ORIGINS || process.env.FRONTEND_URL || 'http://localhost:5173,http://127.0.0.1:5173,https://ssn-community-finance.pages.dev').split(','),
