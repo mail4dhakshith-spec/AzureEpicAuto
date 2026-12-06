@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildPhaseMaintenanceOverview, getCurrentFinancialQuarter } from './phaseMaintenanceOverview.js';
+import { buildPhaseMaintenanceOverview, getCurrentFinancialQuarter, isMovedInOwner } from './phaseMaintenanceOverview.js';
 
 const movedInOwner = (id, name, phase, plotNumber, plotType = 'MovedIn') => ({ id, name, phase, plotNumber, plotType });
 
@@ -9,6 +9,13 @@ test('returns the financial quarter containing the given date', () => {
     [3, 6, 9, 0].map((month) => getCurrentFinancialQuarter(new Date(2026, month, 1))),
     ['Q1', 'Q2', 'Q3', 'Q4'],
   );
+});
+
+test('identifies moved-in owners regardless of plot type casing or surrounding spaces', () => {
+  assert.equal(isMovedInOwner({ plotType: 'Movedin' }), true);
+  assert.equal(isMovedInOwner({ plotType: ' movedin ' }), true);
+  assert.equal(isMovedInOwner({ plotType: 'Movedout' }), false);
+  assert.equal(isMovedInOwner({ plotType: 'UnderConstruction' }), false);
 });
 
 test('builds unique phase and overall quarter summaries from moved-in owners', () => {

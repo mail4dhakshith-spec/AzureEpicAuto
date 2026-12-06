@@ -9,7 +9,7 @@ import {
 import AuthScreen from './auth/AuthScreen.jsx';
 import { getApiUrl } from './apiUrl.js';
 import { buildMaintenanceWhatsAppMessage } from './maintenanceWhatsAppMessage.js';
-import { buildPhaseMaintenanceOverview, getCurrentFinancialQuarter } from './phaseMaintenanceOverview.js';
+import { buildPhaseMaintenanceOverview, getCurrentFinancialQuarter, isMovedInOwner } from './phaseMaintenanceOverview.js';
 import EvidenceUploader, { EvidenceCount } from './EvidenceUploader.jsx';
 import { EVIDENCE_MODULES, EVIDENCE_TYPES } from '../shared/evidenceModules.js';
 
@@ -88,6 +88,7 @@ const ADMIN_NAV_GROUPS = [
       { id: 'financial-year', label: 'Financial Year', page: 'quarterly', icon: CalendarDays },
       { id: 'maintenance-configuration', label: 'Maintenance Configuration', page: 'quarterly', icon: Settings2 },
       { id: 'user-role-management', label: 'User & Role Management', page: 'owners', icon: ShieldCheck },
+      { id: 'bank-balance', label: 'Bank Balance', page: 'bank-balance', icon: WalletCards },
     ],
   },
 ];
@@ -193,6 +194,15 @@ function money(value) {
   return new Intl.NumberFormat('en-IN', { style: 'currency', currency: CURRENCY, maximumFractionDigits: 0 }).format(Number(value) || 0);
 }
 
+function moneyWithCents(value) {
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: CURRENCY,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number(value) || 0);
+}
+
 function isMaintenanceCollected(item) {
   return ['Approved', 'Paid'].includes(item.status);
 }
@@ -288,6 +298,11 @@ function TreasuryApp({ role, user, onSignOut }) {
   const initialWorkspace = role === 'owner' || localStorage.getItem(workspaceStorageKey) === 'my-account' ? 'my-account' : 'admin';
   const [workspace, setWorkspace] = useState(initialWorkspace);
   const [data, setData] = useState(() => API_URL ? { owners: [], adminAccounts: [], expenses: [], payments: [], maintenance: [] } : readLocal());
+  const movedInOwners = useMemo(() => (data.owners || []).filter(isMovedInOwner), [data.owners]);
+  const movedInOwnerIds = useMemo(() => new Set(movedInOwners.map((owner) => String(owner.id ?? owner.ownerId))), [movedInOwners]);
+  const movedInMaintenance = useMemo(() => (data.maintenance || []).filter((item) => movedInOwnerIds.has(String(item.ownerId))), [data.maintenance, movedInOwnerIds]);
+  const movedInPayments = useMemo(() => (data.payments || []).filter((item) => movedInOwnerIds.has(String(item.ownerId))), [data.payments, movedInOwnerIds]);
+  const movedInData = useMemo(() => ({ ...data, owners: movedInOwners, maintenance: movedInMaintenance, payments: movedInPayments }), [data, movedInOwners, movedInMaintenance, movedInPayments]);
   const [page, setPage] = useState(initialWorkspace === 'my-account' ? 'my-dashboard' : 'dashboard');
   const [navigationView, setNavigationView] = useState('All');
   const [activeNavItem, setActiveNavItem] = useState(initialWorkspace === 'my-account' ? 'my-dashboard' : 'dashboard');
@@ -318,6 +333,9 @@ function TreasuryApp({ role, user, onSignOut }) {
   const [editingOwner, setEditingOwner] = useState(null);
   const [periodMenu, setPeriodMenu] = useState(false);
   const [income, setIncome] = useState([]);
+  const [bankBalance, setBankBalance] = useState(null);
+  const [bankBalanceLoading, setBankBalanceLoading] = useState(role === 'admin');
+  const [bankBalanceLoadError, setBankBalanceLoadError] = useState('');
   const [myProfile, setMyProfile] = useState(null);
   const [myProfileLoading, setMyProfileLoading] = useState(true);
   const [myProfileError, setMyProfileError] = useState('');
@@ -342,9 +360,9 @@ function TreasuryApp({ role, user, onSignOut }) {
     : OWNER_WORKSPACE_TOUR_STEPS;
   const workspaceTourTarget = workspaceTourSteps[workspaceTourStep]?.target;
   const workspaceTourNeedsSidebar = ['workspace-switcher', 'workspace-options', 'workspace-static', 'admin-nav', 'account-nav', 'workspace-quick-switch'].includes(workspaceTourTarget);
-  const pendingMaintenanceCount = (data.maintenance || []).filter((item) => item.status === 'Pending').length;
-  const verificationCount = (data.maintenance || []).filter((item) => item.status === 'Pending Approval').length;
-  const ownerPendingCount = myMaintenancePayments.filter((item) => String(item.ownerId) === String(user.id) && ['Pending', 'Rejected'].includes(item.status)).length;
+  const pendingMaintenanceCount = movedInMaintenance.filter((item) => item.status === 'Pending').length;
+  const verificationCount = movedInMaintenance.filter((item) => item.status === 'Pending Approval').length;
+  const ownerPendingCount = myMaintenancePayments.filter((item) => movedInOwnerIds.has(String(item.ownerId)) && String(item.ownerId) === String(user.id) && ['Pending', 'Rejected'].includes(item.status)).length;
 
   useEffect(() => {
     if (workspaceTourStep < 0 || !window.matchMedia('(max-width: 820px)').matches) return;
@@ -402,6 +420,25 @@ function TreasuryApp({ role, user, onSignOut }) {
   useEffect(() => {
     if (role === 'admin') request('getIncome', { financialYear: selectedFinancialYear }).then((result) => setIncome(result.income || [])).catch(() => setIncome([]));
   }, [role, selectedFinancialYear, busy]);
+
+  useEffect(() => {
+    if (role !== 'admin') {
+      setBankBalanceLoading(false);
+      return undefined;
+    }
+    let active = true;
+    request('getBankBalance').then((result) => {
+      if (active) {
+        setBankBalance(result.bankBalance);
+        setBankBalanceLoadError('');
+      }
+    }).catch((error) => {
+      if (active) setBankBalanceLoadError(error.message || 'Bank balance could not be loaded.');
+    }).finally(() => {
+      if (active) setBankBalanceLoading(false);
+    });
+    return () => { active = false; };
+  }, [role]);
 
   useEffect(() => {
     if (demoMode) localStorage.setItem(STORE_KEY, JSON.stringify(data));
@@ -488,6 +525,13 @@ function TreasuryApp({ role, user, onSignOut }) {
 
   const notify = (message) => setNotice(message);
 
+  async function saveBankBalance(value) {
+    const result = await request('updateBankBalance', { bankBalance: value });
+    setBankBalance(result.bankBalance);
+    setBankBalanceLoadError('');
+    return result.bankBalance;
+  }
+
   function selectWorkspace(target) {
     if (target === 'my-account' && role === 'admin' && !hasLinkedOwnerProfile) {
       notify('My Account is available only when this Admin account has a linked Owner profile.');
@@ -519,7 +563,7 @@ function TreasuryApp({ role, user, onSignOut }) {
 
   function navigateToPage(target) {
     const personalRoutes = ['my-dashboard', 'my-maintenance', 'my-payment-history', 'my-receipts', 'my-profile'];
-    const adminRoutes = ['dashboard', 'owners', 'expenses', 'income', 'owners-maintenance', 'payments', 'quarterly', 'reports'];
+    const adminRoutes = ['dashboard', 'owners', 'expenses', 'income', 'owners-maintenance', 'payments', 'quarterly', 'reports', 'bank-balance'];
     const isPersonalRoute = personalRoutes.includes(target);
     if (role === 'owner' && !isPersonalRoute) {
       notify('This page is available only in the Admin Workspace.');
@@ -544,6 +588,7 @@ function TreasuryApp({ role, user, onSignOut }) {
       'owners-maintenance': 'maintenance-collection',
       quarterly: 'financial-year',
       reports: 'income-expenses',
+      'bank-balance': 'bank-balance',
       'my-profile': 'my-profile',
     };
     const targetPage = ['my-payment-history', 'my-receipts'].includes(target) ? 'my-maintenance' : target;
@@ -1081,7 +1126,7 @@ function TreasuryApp({ role, user, onSignOut }) {
       const writeXlsxFile = (await import('write-excel-file/browser')).default;
       const rows = [
         ...data.expenses.filter((item) => String(item.financialYear || '').trim() === selectedFinancialYear).map((item) => ({ Type: 'Expense', 'Expense ID': item.id, 'Expense Type': item.expenseType, 'Expense Type Details': item.expenseTypeDetails || '', 'Payment Number / UPI ID': item.paymentNumber || '', Title: item.title, Description: item.description, Comment: item.comment, Amount: item.amount, 'Approved By': item.approvedBy, 'Requested By': item.requestedBy, Status: item.status, 'Financial Year': item.financialYear || '' })),
-        ...(data.maintenance || []).filter((item) => String(item.financialYear || '').trim() === selectedFinancialYear).map((item) => ({ Type: 'Maintenance', 'Owner ID': item.ownerId, 'Owner Name': item.ownerName, Title: item.title, Quarter: item.quarter, 'Plot Number': item.plotNumber, 'Phase Number': item.phaseNumber, 'Payment Amount': item.paymentAmount, Status: item.status, 'Created Date': item.createdDate, 'Created By': item.createdBy, 'Financial Year': item.financialYear || '' })),
+        ...movedInMaintenance.filter((item) => String(item.financialYear || '').trim() === selectedFinancialYear).map((item) => ({ Type: 'Maintenance', 'Owner ID': item.ownerId, 'Owner Name': item.ownerName, Title: item.title, Quarter: item.quarter, 'Plot Number': item.plotNumber, 'Phase Number': item.phaseNumber, 'Payment Amount': item.paymentAmount, Status: item.status, 'Created Date': item.createdDate, 'Created By': item.createdBy, 'Financial Year': item.financialYear || '' })),
       ];
       const columns = ['Type', 'Expense ID', 'Expense Type', 'Owner ID', 'Owner Name', 'Title', 'Description', 'Comment', 'Amount', 'Approved By', 'Requested By', 'Quarter', 'Plot Number', 'Phase Number', 'Payment Amount', 'Status', 'Created Date', 'Created By', 'Financial Year']
         .map((header) => ({ header, cell: (row) => ({ value: row[header] }), width: 22 }));
@@ -1171,18 +1216,19 @@ function TreasuryApp({ role, user, onSignOut }) {
         </header>
 
         <div className="page-content">
-          {page === 'dashboard' && role === 'admin' && !isMyAccountWorkspace && <Dashboard data={data} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} role={role} />}
-          {page === 'my-dashboard' && isMyAccountWorkspace && <MyDashboard profile={myProfile} payments={myMaintenancePayments.filter((item) => String(item.ownerId) === String(user.id))} loading={myMaintenanceLoading} onNavigate={navigateToPage} displayName={displayName} />}
+          {page === 'dashboard' && role === 'admin' && !isMyAccountWorkspace && <Dashboard data={movedInData} bankBalance={bankBalance} bankBalanceLoading={bankBalanceLoading} bankBalanceError={bankBalanceLoadError} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} role={role} />}
+          {page === 'my-dashboard' && isMyAccountWorkspace && <MyDashboard profile={myProfile} payments={myMaintenancePayments.filter((item) => movedInOwnerIds.has(String(item.ownerId)) && String(item.ownerId) === String(user.id))} loading={myMaintenanceLoading} onNavigate={navigateToPage} displayName={displayName} />}
           {page === 'income' && role === 'admin' && !isMyAccountWorkspace && <IncomePage role={role} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} />}
           {page === 'expenses' && role === 'admin' && !isMyAccountWorkspace && <ExpensesPage initialFilter={navigationView === 'All' ? 'All requests' : navigationView} expenses={filteredExpenses} query={query} setQuery={setQuery} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onNew={() => openExpenseEditor()} onSelect={setSelectedExpense} canDelete onDelete={deleteExpense} />}
-          {page === 'payments' && role === 'admin' && !isMyAccountWorkspace && <OwnersMaintenancePage initialStatusFilter="All" payments={(data.maintenance || []).filter((item) => recordMatchesFinancialYear(item, selectedFinancialYear))} owners={data.owners || []} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onUpdateStatus={updateMaintenanceStatus} onEditPayment={openMaintenanceEditor} onDelete={deleteMaintenance} busy={busy} currentOwnerId={user.id} />}
-          {page === 'my-maintenance' && isMyAccountWorkspace && <MyMaintenancePage initialView={navigationView} payments={myMaintenancePayments.filter((item) => String(item.ownerId) === String(user.id))} loading={myMaintenanceLoading} onEditPayment={openMaintenanceEditor} tourPaymentId={pendingPaymentTourPaymentId} />}
-          {page === 'owners-maintenance' && role === 'admin' && !isMyAccountWorkspace && <OwnersMaintenancePage initialStatusFilter={navigationView} payments={(data.maintenance || []).filter((item) => recordMatchesFinancialYear(item, selectedFinancialYear))} owners={data.owners || []} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onUpdateStatus={updateMaintenanceStatus} onEditPayment={openMaintenanceEditor} onDelete={deleteMaintenance} busy={busy} currentOwnerId={user.id} />}
+          {page === 'payments' && role === 'admin' && !isMyAccountWorkspace && <OwnersMaintenancePage initialStatusFilter="All" payments={movedInMaintenance.filter((item) => recordMatchesFinancialYear(item, selectedFinancialYear))} owners={movedInOwners} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onUpdateStatus={updateMaintenanceStatus} onEditPayment={openMaintenanceEditor} onDelete={deleteMaintenance} busy={busy} currentOwnerId={user.id} />}
+          {page === 'my-maintenance' && isMyAccountWorkspace && <MyMaintenancePage initialView={navigationView} payments={myMaintenancePayments.filter((item) => movedInOwnerIds.has(String(item.ownerId)) && String(item.ownerId) === String(user.id))} loading={myMaintenanceLoading} onEditPayment={openMaintenanceEditor} tourPaymentId={pendingPaymentTourPaymentId} />}
+          {page === 'owners-maintenance' && role === 'admin' && !isMyAccountWorkspace && <OwnersMaintenancePage initialStatusFilter={navigationView} payments={movedInMaintenance.filter((item) => recordMatchesFinancialYear(item, selectedFinancialYear))} owners={movedInOwners} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onUpdateStatus={updateMaintenanceStatus} onEditPayment={openMaintenanceEditor} onDelete={deleteMaintenance} busy={busy} currentOwnerId={user.id} />}
 
-          {page === 'quarterly' && role === 'admin' && !isMyAccountWorkspace && <QuarterlyManagementPage owners={data.owners || []} financialYears={data.financialYears || []} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onSave={saveFinancialYear} onGenerate={generateQuarterlyMaintenanceBulk} busy={busy} />}
+          {page === 'quarterly' && role === 'admin' && !isMyAccountWorkspace && <QuarterlyManagementPage owners={movedInOwners} financialYears={data.financialYears || []} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onSave={saveFinancialYear} onGenerate={generateQuarterlyMaintenanceBulk} busy={busy} />}
           {page === 'owners' && role === 'admin' && !isMyAccountWorkspace && <OwnersPage owners={filteredOwners} query={query} setQuery={setQuery} canManage onNew={() => { setEditingOwner(null); setModal('owner'); }} onImport={() => importRef.current?.click()} onView={setSelectedOwner} onDelete={deleteOwner} />}
           {page === 'my-profile' && isMyAccountWorkspace && <MyProfilePage profile={myProfile} loading={myProfileLoading} loadError={myProfileError} profileSaving={profileSaving} passwordSaving={passwordSaving} canChangePassword={Boolean(API_URL)} onSaveProfile={saveMyProfile} onChangePassword={changeMyPassword} />}
-          {page === 'reports' && role === 'admin' && !isMyAccountWorkspace && <ReportsPage data={{ ...data, maintenance: (data.maintenance || []).filter((item) => String(item.financialYear || '').trim() === selectedFinancialYear) }} quarter={quarter} setQuarter={setQuarter} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onExport={exportReport} role={role} />}
+          {page === 'reports' && role === 'admin' && !isMyAccountWorkspace && <ReportsPage data={{ ...movedInData, maintenance: movedInMaintenance.filter((item) => String(item.financialYear || '').trim() === selectedFinancialYear) }} quarter={quarter} setQuarter={setQuarter} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onExport={exportReport} role={role} />}
+          {page === 'bank-balance' && role === 'admin' && !isMyAccountWorkspace && <BankBalancePage bankBalance={bankBalance} loading={bankBalanceLoading} loadError={bankBalanceLoadError} onSave={saveBankBalance} />}
         </div>
       </main>
 
@@ -1206,7 +1252,15 @@ function TreasuryApp({ role, user, onSignOut }) {
           <EvidenceUploader ref={expenseEvidenceRef} moduleName={EVIDENCE_MODULES.EXPENSE} referenceId={editingExpense?.id || ''} deferUpload maxFiles={2} />
           <div className="form-footer"><span><ShieldCheck size={15} /> Evidence uploads when you submit</span><button className="button button-primary" disabled={busy}><Plus size={16} /> {editingExpense ? 'Save changes' : 'Submit request'}</button></div>
         </form>}
-        {modal === 'maintenance' && <form className="record-form" onSubmit={generateQuarterlyMaintenance}><p className="form-intro">Create one pending record for the selected user.</p><label>Phase<select name="phase" value={selectedMaintenancePhase} onChange={(event) => { setSelectedMaintenancePhase(event.target.value); setSelectedMaintenanceOwnerId(''); }} required><option value="" disabled>Select a phase</option>{['Phase 1', 'Phase 2', 'Phase 3'].map((phase) => <option key={phase}>{phase}</option>)}</select></label><label>User<select name="ownerId" value={selectedMaintenanceOwnerId} onChange={(event) => setSelectedMaintenanceOwnerId(event.target.value)} disabled={!selectedMaintenancePhase} required><option value="" disabled>Select a user</option>{data.owners.filter((owner) => owner.phase === selectedMaintenancePhase).map((owner) => <option key={owner.id} value={owner.id}>{owner.name} · {owner.username}</option>)}</select></label><label>Plot number<input value={data.owners.find((owner) => owner.id === selectedMaintenanceOwnerId)?.plotNumber || ''} placeholder="Selected user's plot" readOnly /></label><div className="form-grid"><label>Financial Year<select name="financialYear" defaultValue={selectedFinancialYear}>{financialYearOptions().map((item) => <option key={item} value={item}>FY {item}</option>)}</select></label><label>Quarter<select name="quarter" defaultValue="Q1">{QUARTERS.map((item) => <option key={item}>{item}</option>)}</select></label><label>Financial year<input name="financialYear" defaultValue={financialYear()} pattern="[0-9]{4}-[0-9]{2}" required /></label></div><div className="maintenance-total-note">Quarterly amount per house <strong>{money(QUARTERLY_MAINTENANCE_AMOUNT)}</strong></div><div className="form-footer"><span><ShieldCheck size={15} /> Existing user-quarter records are skipped</span><button className="button button-primary" disabled={busy || !selectedMaintenanceOwnerId}><Plus size={16} /> Generate record</button></div></form>}
+        {modal === 'maintenance' && <form className="record-form" onSubmit={generateQuarterlyMaintenance}>
+          <p className="form-intro">Create one pending record for the selected user.</p>
+          <label>Phase<select name="phase" value={selectedMaintenancePhase} onChange={(event) => { setSelectedMaintenancePhase(event.target.value); setSelectedMaintenanceOwnerId(''); }} required><option value="" disabled>Select a phase</option>{['Phase 1', 'Phase 2', 'Phase 3'].map((phase) => <option key={phase}>{phase}</option>)}</select></label>
+          <label>User<select name="ownerId" value={selectedMaintenanceOwnerId} onChange={(event) => setSelectedMaintenanceOwnerId(event.target.value)} disabled={!selectedMaintenancePhase} required><option value="" disabled>Select a user</option>{movedInOwners.filter((owner) => owner.phase === selectedMaintenancePhase).map((owner) => <option key={owner.id} value={owner.id}>{owner.name} · {owner.username}</option>)}</select></label>
+          <label>Plot number<input value={movedInOwners.find((owner) => owner.id === selectedMaintenanceOwnerId)?.plotNumber || ''} placeholder="Selected user's plot" readOnly /></label>
+          <div className="form-grid"><label>Financial Year<select name="financialYear" defaultValue={selectedFinancialYear}>{financialYearOptions().map((item) => <option key={item} value={item}>FY {item}</option>)}</select></label><label>Quarter<select name="quarter" defaultValue="Q1">{QUARTERS.map((item) => <option key={item}>{item}</option>)}</select></label><label>Financial year<input name="financialYear" defaultValue={financialYear()} pattern="[0-9]{4}-[0-9]{2}" required /></label></div>
+          <div className="maintenance-total-note">Quarterly amount per house <strong>{money(QUARTERLY_MAINTENANCE_AMOUNT)}</strong></div>
+          <div className="form-footer"><span><ShieldCheck size={15} /> Existing user-quarter records are skipped</span><button className="button button-primary" disabled={busy || !selectedMaintenanceOwnerId}><Plus size={16} /> Generate record</button></div>
+        </form>}
         {modal === 'owner' && <form className="record-form" onSubmit={submitOwner}>
           <p className="form-intro">{editingOwner ? `Update ${editingOwner.name}'s Owner Details record.` : 'Owner IDs and creator details are assigned automatically.'}</p>
           {editingOwner && <label>Owner ID<input value={editingOwner.id} disabled /></label>}
@@ -1471,7 +1525,52 @@ function MyDashboard({ profile, payments, loading, onNavigate, displayName }) {
   </>;
 }
 
-function Dashboard({ data, selectedFinancialYear, setSelectedFinancialYear, role }) {
+function BankBalancePage({ bankBalance, loading, loadError, onSave }) {
+  const [amount, setAmount] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+
+  useEffect(() => {
+    setAmount(bankBalance?.bankBalance == null ? '' : String(bankBalance.bankBalance));
+  }, [bankBalance?.bankBalance]);
+
+  async function submit(event) {
+    event.preventDefault();
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await onSave(amount);
+      setFeedback({ type: 'success', message: 'Bank balance updated.' });
+    } catch (error) {
+      setFeedback({ type: 'error', message: error.message || 'Bank balance could not be updated.' });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const updatedAt = bankBalance?.lastUpdatedDateTime
+    ? new Date(bankBalance.lastUpdatedDateTime).toLocaleString()
+    : 'Not updated';
+
+  return <>
+    <PageHeading eyebrow="ADMIN FINANCES" title="Bank Balance" description="View and update the current bank account balance." />
+    <section className="panel bank-balance-page">
+      <div className="bank-balance-current">
+        <span>Current bank balance</span>
+        <strong>{loading ? 'Loading…' : bankBalance?.bankBalance != null ? moneyWithCents(bankBalance.bankBalance) : 'Not set'}</strong>
+        {loadError && <p className="profile-feedback error" role="alert">{loadError}</p>}
+      </div>
+      <form className="bank-balance-form" onSubmit={submit}>
+        <label>Updated bank balance<input type="number" name="bankBalance" min="0" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} required disabled={saving || loading} /></label>
+        <button className="button button-primary" type="submit" disabled={saving || loading}>{saving ? 'Saving…' : 'Save / Update'}</button>
+      </form>
+      <div className="bank-balance-metadata"><span>Last updated <strong>{updatedAt}</strong></span><span>Updated by <strong>{bankBalance?.updatedBy || '—'}</strong></span></div>
+      {feedback && <p className={`profile-feedback ${feedback.type}`} role={feedback.type === 'error' ? 'alert' : 'status'}>{feedback.message}</p>}
+    </section>
+  </>;
+}
+
+function Dashboard({ data, bankBalance, bankBalanceLoading, bankBalanceError, selectedFinancialYear, setSelectedFinancialYear, role }) {
   const [details, setDetails] = useState(null);
   const [summaryQuarter, setSummaryQuarter] = useState(getCurrentFinancialQuarter);
   const overviewData = data.overview || data;
@@ -1513,6 +1612,14 @@ function Dashboard({ data, selectedFinancialYear, setSelectedFinancialYear, role
         <MetricCard label="Total Expense Amount" value={money(financialSummary.totalExpenseAmount)} note="Approved expenses only" tone="coral" icon={ArrowDownLeft} />
         <MetricCard label="Current Outstanding" value={money(currentOutstanding)} note={outstandingDescription} tone={currentOutstanding < 0 ? 'coral' : currentOutstanding > 0 ? 'amber' : 'blue'} icon={BadgeCheck} />
       </div>
+      <section className="bank-balance-dashboard" aria-labelledby="bank-balance-dashboard-heading">
+        <h3 id="bank-balance-dashboard-heading">Bank Balance</h3>
+        <div className="bank-balance-dashboard-values">
+          <div><span>Bank Balance</span><strong>{bankBalanceLoading ? 'Loading…' : bankBalanceError ? 'Unavailable' : bankBalance?.bankBalance != null ? moneyWithCents(bankBalance.bankBalance) : 'Not set'}</strong></div>
+          <div><span>Current Outstanding</span><strong>{moneyWithCents(currentOutstanding)}</strong></div>
+          <div><span>Discrepancy Amount</span><strong className="bank-balance-discrepancy">{bankBalance?.bankBalance != null ? moneyWithCents(Number(bankBalance.bankBalance) - currentOutstanding) : '—'}</strong></div>
+        </div>
+      </section>
     </section>
     <section className="panel overall-collected-chart-panel" aria-labelledby="overall-collected-chart-heading">
       <div className="panel-heading overall-collected-chart-heading">

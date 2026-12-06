@@ -332,6 +332,14 @@ async function api(request, response) {
       case 'bootstrap':
         result = { data: await repository.getData(user, body.financialYear || '') };
         break;
+      case 'getBankBalance':
+        requireAdmin(user);
+        result = { bankBalance: await repository.getBankBalance(user) };
+        break;
+      case 'updateBankBalance':
+        requireAdmin(user);
+        result = { bankBalance: await repository.updateBankBalance(body, user) };
+        break;
       case 'getMyMaintenance':
         result = { maintenance: await repository.getMyMaintenance(user, body.financialYear || '') };
         break;

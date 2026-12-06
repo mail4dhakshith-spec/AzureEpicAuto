@@ -40,6 +40,11 @@ export const SHEETS = {
     headers: ['Financial Year', 'Start Date', 'End Date', 'Quarterly Amount', 'Status', 'Created Date', 'Created By'],
     fields: ['financialYear', 'startDate', 'endDate', 'quarterlyAmount', 'status', 'createdDate', 'createdBy'],
   },
+  bankBalance: {
+    name: 'Bank Balance',
+    headers: ['Bank Balance', 'Last Updated Date & Time', 'Updated By'],
+    fields: ['bankBalance', 'lastUpdatedDateTime', 'updatedBy'],
+  },
   evidence: {
     name: 'Evidence',
     headers: ['EvidenceId', 'FileName', 'FileExtension', 'MimeType', 'FileSize', 'FileHash', 'IsActive', 'CreatedDate', 'CreatedBy', 'ModifiedDate', 'ModifiedBy'],
@@ -503,7 +508,7 @@ export class ExcelTreasuryRepository {
         try {
           await rename(this.backupPath, this.filePath);
         } catch {
-          await this.writeFile({ owners: [], expenses: [], maintenance: [], financialYears: [], income: [], evidence: [], evidenceContent: [], evidenceMapping: [] });
+          await this.writeFile({ owners: [], expenses: [], maintenance: [], financialYears: [], bankBalance: [], income: [], evidence: [], evidenceContent: [], evidenceMapping: [] });
         }
       }
       await rm(this.tempPath, { force: true });
@@ -513,6 +518,7 @@ export class ExcelTreasuryRepository {
       const maintenanceHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.maintenance.name)?.data[0] || []).map((value) => String(value ?? '').trim());
       const expenseHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.expenses.name)?.data[0] || []).map((value) => String(value ?? '').trim());
       const financialYearHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.financialYears.name)?.data[0] || []).map((value) => String(value ?? '').trim());
+      const bankBalanceHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.bankBalance.name)?.data[0] || []).map((value) => String(value ?? '').trim());
       const incomeHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.income.name)?.data[0] || []).map((value) => String(value ?? '').trim());
       const evidenceHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.evidence.name)?.data[0] || []).map((value) => String(value ?? '').trim());
       const evidenceContentHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.evidenceContent.name)?.data[0] || []).map((value) => String(value ?? '').trim());
@@ -536,12 +542,13 @@ export class ExcelTreasuryRepository {
       const maintenanceSchemaChanged = !SHEETS.maintenance.headers.every((header, index) => maintenanceHeaders[index] === header) || maintenanceHeaders.length !== SHEETS.maintenance.headers.length;
       const expenseSchemaChanged = !SHEETS.expenses.headers.every((header, index) => expenseHeaders[index] === header) || expenseHeaders.length !== SHEETS.expenses.headers.length;
       const financialYearSchemaChanged = financialYearHeaders.length !== SHEETS.financialYears.headers.length || !SHEETS.financialYears.headers.every((header, index) => financialYearHeaders[index] === header);
+      const bankBalanceSchemaChanged = bankBalanceHeaders.length !== SHEETS.bankBalance.headers.length || !SHEETS.bankBalance.headers.every((header, index) => bankBalanceHeaders[index] === header);
       const incomeSchemaChanged = incomeHeaders.length !== SHEETS.income.headers.length || !SHEETS.income.headers.every((header, index) => incomeHeaders[index] === header);
       const evidenceSchemaChanged = evidenceHeaders.length !== SHEETS.evidence.headers.length || !SHEETS.evidence.headers.every((header, index) => evidenceHeaders[index] === header);
       const evidenceContentSchemaChanged = evidenceContentHeaders.length !== SHEETS.evidenceContent.headers.length || !SHEETS.evidenceContent.headers.every((header, index) => evidenceContentHeaders[index] === header);
       const evidenceMappingSchemaChanged = evidenceMappingHeaders.length !== SHEETS.evidenceMapping.headers.length || !SHEETS.evidenceMapping.headers.every((header, index) => evidenceMappingHeaders[index] === header);
       const worksheetSchemaChanged = workbook.length !== Object.keys(SHEETS).length;
-      const schemaNeedsMigration = worksheetSchemaChanged || schemaChanged || maintenanceSchemaChanged || expenseSchemaChanged || financialYearSchemaChanged || incomeSchemaChanged || evidenceSchemaChanged || evidenceContentSchemaChanged || evidenceMappingSchemaChanged;
+      const schemaNeedsMigration = worksheetSchemaChanged || schemaChanged || maintenanceSchemaChanged || expenseSchemaChanged || financialYearSchemaChanged || bankBalanceSchemaChanged || incomeSchemaChanged || evidenceSchemaChanged || evidenceContentSchemaChanged || evidenceMappingSchemaChanged;
       if (schemaNeedsMigration) {
         await this.backupBeforeEvidenceMigration();
         const migrationData = await this.readFile(true);
@@ -579,7 +586,7 @@ export class ExcelTreasuryRepository {
       }
       const rows = byName.get(definition.name);
       if (!rows) {
-        if (key === 'financialYears' || key === 'income' || key === 'evidence' || key === 'evidenceContent' || key === 'evidenceMapping') {
+        if (key === 'financialYears' || key === 'bankBalance' || key === 'income' || key === 'evidence' || key === 'evidenceContent' || key === 'evidenceMapping') {
           result[key] = [];
           continue;
         }
@@ -1165,6 +1172,37 @@ export class ExcelTreasuryRepository {
 
   requireAdmin(user) {
     if (user?.app_metadata?.role !== 'admin') throw Object.assign(new Error('Administrator access is required.'), { status: 403 });
+  }
+
+  async getBankBalance(user) {
+    this.requireAdmin(user);
+    const [record] = (await this.read()).bankBalance || [];
+    const balance = Number(record?.bankBalance);
+    return {
+      bankBalance: Number.isFinite(balance) ? balance : null,
+      lastUpdatedDateTime: String(record?.lastUpdatedDateTime || ''),
+      updatedBy: String(record?.updatedBy || ''),
+    };
+  }
+
+  async updateBankBalance(input, user) {
+    this.requireAdmin(user);
+    const rawBalance = input?.bankBalance;
+    const balance = Number(rawBalance);
+    if (!['string', 'number'].includes(typeof rawBalance)
+      || (typeof rawBalance === 'string' && !rawBalance.trim())
+      || !Number.isFinite(balance) || balance < 0 || balance > Number.MAX_SAFE_INTEGER / 100) {
+      throw new Error('Enter a valid non-negative bank balance.');
+    }
+    const record = {
+      bankBalance: Math.round(balance * 100) / 100,
+      lastUpdatedDateTime: new Date().toISOString(),
+      updatedBy: actorName(user),
+    };
+    return this.transaction((data) => {
+      data.bankBalance = [record];
+      return record;
+    });
   }
 
   async saveFinancialYear(input, user) {

@@ -51,6 +51,31 @@ test('creates the required transaction and evidence worksheets with headers', as
   });
 });
 
+test('stores the latest bank balance with timestamp and Admin attribution', async () => {
+  await withRepository(async (repository) => {
+    const owner = { id: 'owner-1', app_metadata: { role: 'owner', ownerId: 'OWN-00001' } };
+    assert.deepEqual(await repository.getBankBalance(admin), {
+      bankBalance: null,
+      lastUpdatedDateTime: '',
+      updatedBy: '',
+    });
+    await assert.rejects(repository.getBankBalance(owner), /Administrator access is required/);
+    await assert.rejects(repository.updateBankBalance({ bankBalance: 1200 }, owner), /Administrator access is required/);
+    await assert.rejects(repository.updateBankBalance({ bankBalance: '' }, admin), /valid non-negative bank balance/);
+    await assert.rejects(repository.updateBankBalance({ bankBalance: -1 }, admin), /valid non-negative bank balance/);
+    await assert.rejects(repository.updateBankBalance({ bankBalance: true }, admin), /valid non-negative bank balance/);
+
+    const updated = await repository.updateBankBalance({ bankBalance: '123456.78' }, admin);
+    assert.equal(updated.bankBalance, 123456.78);
+    assert.equal(Number.isNaN(Date.parse(updated.lastUpdatedDateTime)), false);
+    assert.equal(updated.updatedBy, 'Treasury Admin');
+    assert.deepEqual((await repository.read()).bankBalance, [updated]);
+    const ownerRecord = await repository.createOwner(ownerInput('Owner One', '+15550000009', 'Phase 1', 'A-09'), admin);
+    const ownerSession = { id: ownerRecord.id, app_metadata: { role: 'owner', ownerId: ownerRecord.id } };
+    assert.equal('bankBalance' in await repository.getData(ownerSession), false);
+  });
+});
+
 test('validates duplicate owners and serializes concurrent inserts', async () => {
   await withRepository(async (repository) => {
     const first = await repository.createOwner(ownerInput('Sam Lee', '+1 555 100 0001', 'Phase 1', 'A-01'), admin);

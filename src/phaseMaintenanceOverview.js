@@ -12,6 +12,10 @@ function normalizedPhase(value) {
   return phaseNumber ? `Phase ${phaseNumber}` : '';
 }
 
+export function isMovedInOwner(owner) {
+  return String(owner?.plotType || '').trim().toLowerCase() === 'movedin';
+}
+
 function isCollected(record) {
   return COLLECTED_STATUSES.includes(String(record?.status || '').trim().toLowerCase());
 }
@@ -99,7 +103,7 @@ export function buildPhaseMaintenanceOverview({
     const plotNumber = String(owner.plotNumber || '').trim();
     const phase = normalizedPhase(owner.phase);
     if (!id || !name || !plotNumber || /^vacant\b/i.test(name)
-      || String(owner.plotType || '').trim().toLowerCase() !== 'movedin' || !PHASES.includes(phase)) continue;
+      || !isMovedInOwner(owner) || !PHASES.includes(phase)) continue;
     if (!movedInOwnersById.has(id)) movedInOwnersById.set(id, { ...owner, id, name, plotNumber, phase });
   }
 
