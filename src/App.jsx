@@ -2257,6 +2257,9 @@ function OwnersMaintenancePage({ payments, owners, selectedFinancialYear, setSel
     const financialYear = payment.financialYear || String(payment.title || '').match(/FY ([0-9]{4}-[0-9]{2})/)?.[1] || 'Unassigned';
     const message = buildMaintenanceWhatsAppMessage({
       ownerName: ownerName(payment.ownerId),
+      mobileNumber: owner?.phone || owner?.mobileNumber || '',
+      phase: owner?.phase || (payment.phaseNumber ? `Phase ${payment.phaseNumber}` : ''),
+      plotNumber: owner?.plotNumber || payment.plotNumber,
       financialYear,
       quarter: payment.quarter,
       amount: money(payment.paymentAmount ?? payment.amount),

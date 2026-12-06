@@ -5,7 +5,7 @@ const QUARTER_MONTHS = {
   Q4: 'January–March',
 };
 
-export function buildMaintenanceWhatsAppMessage({ ownerName, financialYear, quarter, amount, status }) {
+export function buildMaintenanceWhatsAppMessage({ ownerName, mobileNumber, phase, plotNumber, financialYear, quarter, amount, status }) {
   const yearLabel = String(financialYear || 'Unassigned').replace('-', '–');
   const quarterLabel = `${quarter} (${QUARTER_MONTHS[quarter] || 'dates unavailable'})`;
 
@@ -18,22 +18,24 @@ This is a gentle reminder regarding your quarterly maintenance payment.
 📋 Maintenance Details
 • Financial Year: ${yearLabel}
 • Quarter: ${quarterLabel}
+• Phase: ${phase || 'Unassigned'}
+• Plot Number: ${plotNumber || 'Unassigned'}
 • Amount: ${amount}
 • Status: ${status}
 
 💳 Payment Details
 • GPay / PhonePe / Paytm: 7806997022
-• UPI ID: 7806997022@ybl
+• UPI ID: 7806997022@upi
 
 📲 Payment Confirmation
 
 Once the payment is completed, kindly upload your payment screenshot or receipt on the My Maintenance page of the SSN Treasury Portal.
 
-🔗 https://psa2lrnjxu.c39.airoapp.ai/
+🔗 https://ssnowa.in/
 
 Login Credentials:
-• Username: Your registered mobile number
-• Password: Use your current password; never share it in messages.
+• Username: ${mobileNumber || 'Your registered mobile number'}
+• Password: ${mobileNumber || 'Your registered mobile number'}
 
 For security purposes, please change your password after your first login.
 
