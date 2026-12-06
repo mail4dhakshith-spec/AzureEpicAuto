@@ -23,9 +23,10 @@ test('verifies scrypt password hashes', async () => {
 });
 
 test('validates plain-text passwords before storing them', () => {
+  assert.doesNotThrow(() => validatePassword('123456'));
   assert.doesNotThrow(() => validatePassword('Another secure password 2!'));
-  assert.throws(() => validatePassword('short'), /Password must be 12/);
-  assert.throws(() => validatePassword('x'.repeat(257)), /Password must be 12/);
+  assert.throws(() => validatePassword('12345'), /Password must be 6/);
+  assert.throws(() => validatePassword('x'.repeat(257)), /Password must be 6/);
 });
 
 test('signs role-bound sessions and rejects expiry or tampering', () => {

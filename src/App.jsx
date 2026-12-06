@@ -1218,7 +1218,7 @@ function TreasuryApp({ role, user, onSignOut }) {
           <label>Address<textarea name="address" rows="2" defaultValue={editingOwner?.address || ''} /></label>
           <div className="form-grid"><label>Secondary mobile<input name="secondaryMobileNumber" type="tel" defaultValue={editingOwner?.secondaryPhone || ''} /></label><label>Secondary email<input name="secondaryEmail" type="email" defaultValue={editingOwner?.secondaryEmail || ''} /></label></div>
           <label>Move-In Date<input name="moveInDate" type="date" defaultValue={editingOwner?.moveInDate || ''} required /></label>
-          <label>Password<input name="password" type="password" autoComplete="new-password" minLength="12" maxLength="256" required={!editingOwner} placeholder={editingOwner ? 'Leave blank to keep current password' : 'At least 12 characters'} /></label>
+          <label>Password<input name="password" type="password" autoComplete="new-password" minLength="6" maxLength="256" required={!editingOwner} placeholder={editingOwner ? 'Leave blank to keep current password' : 'At least 6 characters'} /></label>
           <EvidenceUploader ref={ownerEvidenceRef} moduleName={EVIDENCE_MODULES.OWNER} referenceId={editingOwner?.id || ''} deferUpload maxFiles={2} />
           <div className="form-footer"><span><ShieldCheck size={15} /> Password is saved directly in the Excel database</span><button className="button button-primary" disabled={busy}><Plus size={16} /> {editingOwner ? 'Save changes' : 'Add owner'}</button></div>
         </form>}
@@ -1425,8 +1425,8 @@ function MyProfilePage({ profile, loading, loadError, profileSaving, passwordSav
             <div className="profile-section-heading"><div><h2>Change Password</h2><p>Confirm your current password before choosing a new one.</p></div><KeyRound size={19} /></div>
             <label>Current Password<input name="currentPassword" type="password" autoComplete="current-password" required disabled={!canChangePassword || passwordSaving} /></label>
             <div className="form-grid">
-              <label>New Password<input name="newPassword" type="password" autoComplete="new-password" minLength="12" maxLength="256" required disabled={!canChangePassword || passwordSaving} /></label>
-              <label>Confirm New Password<input name="confirmPassword" type="password" autoComplete="new-password" minLength="12" maxLength="256" required disabled={!canChangePassword || passwordSaving} /></label>
+              <label>New Password<input name="newPassword" type="password" autoComplete="new-password" minLength="6" maxLength="256" required disabled={!canChangePassword || passwordSaving} /></label>
+              <label>Confirm New Password<input name="confirmPassword" type="password" autoComplete="new-password" minLength="6" maxLength="256" required disabled={!canChangePassword || passwordSaving} /></label>
             </div>
             {!canChangePassword && <p className="profile-feedback">Connect to the API server to change your password.</p>}
             {passwordFeedback && <p className={`profile-feedback ${passwordFeedback.type}`} role={passwordFeedback.type === 'error' ? 'alert' : 'status'}>{passwordFeedback.message}</p>}
@@ -2129,6 +2129,7 @@ function MyMaintenancePage({ payments, loading, onEditPayment, tourPaymentId = '
 }
 
 function OwnersMaintenancePage({ payments, owners, selectedFinancialYear, setSelectedFinancialYear, onUpdateStatus, onEditPayment, onDelete, busy, currentOwnerId, initialStatusFilter = 'All' }) {
+  const [ownerQuery, setOwnerQuery] = useState('');
   const [ownerFilter, setOwnerFilter] = useState('All owners');
   const [phaseFilter, setPhaseFilter] = useState('All phases');
   const [quarterFilter, setQuarterFilter] = useState('All quarters');
@@ -2157,7 +2158,8 @@ function OwnersMaintenancePage({ payments, owners, selectedFinancialYear, setSel
     return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
   };
   const visible = payments.filter((payment) =>
-    (ownerFilter === 'All owners' || ownerName(payment.ownerId) === ownerFilter)
+    `${ownerName(payment.ownerId)} ${payment.ownerId || ''}`.toLowerCase().includes(ownerQuery.trim().toLowerCase())
+    && (ownerFilter === 'All owners' || ownerName(payment.ownerId) === ownerFilter)
     && (phaseFilter === 'All phases' || String(payment.phaseNumber) === phaseFilter.replace('Phase ', ''))
     && (quarterFilter === 'All quarters' || payment.quarter === quarterFilter)
     && (navigationFilter === 'Outstanding'
@@ -2179,7 +2181,7 @@ function OwnersMaintenancePage({ payments, owners, selectedFinancialYear, setSel
   return <>
     <PageHeading eyebrow="ADMIN COLLECTIONS" title={pageTitle} description="View and manage maintenance records for all registered owners." />
     <div className="payment-summary owners-payment-summary"><div><span>TOTAL EXPECTED COLLECTION</span><strong>{money(totalExpected)}</strong></div><div><span>TOTAL COLLECTED</span><strong>{money(totalCollected)}</strong></div><div><span>TOTAL PENDING</span><strong>{money(totalPending)}</strong></div><div><span>TOTAL OWNERS</span><strong>{owners.length}</strong></div></div>
-    <ListToolbar query="" setQuery={() => {}} placeholder="Search owner...">
+    <ListToolbar query={ownerQuery} setQuery={setOwnerQuery} placeholder="Search owner...">
       <FinancialYearSelect value={selectedFinancialYear} onChange={setSelectedFinancialYear} />
       <select className="select-compact" aria-label="Filter by owner" value={ownerFilter} onChange={(event) => setOwnerFilter(event.target.value)}><option>All owners</option>{owners.map((owner) => <option key={owner.id}>{owner.name}</option>)}</select>
       <select className="select-compact" aria-label="Filter by phase" value={phaseFilter} onChange={(event) => setPhaseFilter(event.target.value)}>{['All phases', 'Phase 1', 'Phase 2', 'Phase 3'].map((item) => <option key={item}>{item}</option>)}</select>
