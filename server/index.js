@@ -372,7 +372,7 @@ async function api(request, response) {
         break;
       case 'updateOwner':
         requireAdmin(user);
-        result = { owner: await repository.updateOwner(body.id, body.owner || {}) };
+        result = { owner: await repository.updateOwner(body.id, body.owner || {}, user) };
         break;
       case 'getMyProfile':
         result = { owner: await repository.getMyProfile(user) };

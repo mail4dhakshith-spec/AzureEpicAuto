@@ -257,6 +257,10 @@ h1, h2, h3, p { margin: 0; }
 .data-table th { height: 44px; padding: 0 13px; color: #919b95; font: 500 8px 'DM Mono', monospace; letter-spacing: .45px; }
 .data-table th:first-child, .data-table td:first-child { padding-left: 18px; }
 .data-table td { height: 60px; padding: 7px 13px; border-top: 1px solid #f0f2ee; color: #59645e; font-size: 10px; }
+.audit-details { display: flex; flex-direction: column; gap: 3px; min-width: 205px; color: #65736a; font-size: 9px; }
+.audit-details small { line-height: 1.4; white-space: nowrap; }
+.record-form > .audit-details { margin: 0 0 12px; }
+.config-section > .audit-details { margin-top: 12px; }
 .data-table tbody tr { cursor: pointer; transition: background .12s; }
 .data-table tbody tr:hover { background: #fbfcfa; }
 .activity-panel .data-table td { height: 54px; }

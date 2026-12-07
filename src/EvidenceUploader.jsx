@@ -1,6 +1,7 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Download, Eye, FileText, Image, LoaderCircle, RotateCw, Trash2, Upload, X } from 'lucide-react';
 import { getApiUrl } from './apiUrl.js';
+import { formatAuditDateTime, sortByLatestActivity } from '../shared/audit.js';
 import { EVIDENCE_MODULES, EVIDENCE_TYPES, MAX_EVIDENCE_FILES_PER_TRANSACTION } from '../shared/evidenceModules.js';
 import './evidenceUploader.css';
 
@@ -96,6 +97,7 @@ const EvidenceUploader = forwardRef(function EvidenceUploader({
   evidenceType = '',
   deferUpload = false,
   readOnly = false,
+  showAudit = false,
   allowMultiple = true,
   maxFileSize = 10 * 1024 * 1024,
   maxFiles = FILE_LIMIT,
@@ -302,6 +304,8 @@ const EvidenceUploader = forwardRef(function EvidenceUploader({
     if (files.length) processUploads(files);
   }
 
+  const visibleEvidence = showAudit ? sortByLatestActivity(evidence) : evidence;
+
   return <section className="evidence-uploader" aria-label="Supporting evidence">
     <header className="evidence-uploader-heading">
       <h4>Supporting evidence</h4>
@@ -325,11 +329,11 @@ const EvidenceUploader = forwardRef(function EvidenceUploader({
     {uploads.length > 0 && <div className="evidence-uploads">{uploads.map((upload) => <div key={upload.id} className="evidence-upload-progress"><span>{upload.name}</span><progress max="100" value={upload.progress} /><small>{upload.error || `${upload.progress}%`}</small>{upload.error && <button type="button" onClick={() => deferUpload && !upload.mappingId ? uploadPending() : processUploads([upload.file], upload.mappingId)}>Retry</button>}</div>)}</div>}
     {error && <p className="evidence-error" role="alert">{error}</p>}
     {!loading && hasReference && evidence.length === 0 && !error && <p className="evidence-empty">No supporting evidence has been added.</p>}
-    {evidence.length > 0 && <ul className="evidence-list">{evidence.map((item) => {
+    {visibleEvidence.length > 0 && <ul className={`evidence-list${showAudit ? ' evidence-list-audit' : ''}`}>{visibleEvidence.map((item) => {
       const ImageIcon = item.mimeType.startsWith('image/') ? Image : FileText;
       return <li key={item.mappingId}>
         <ImageIcon size={18} />
-        <span className="evidence-file-details"><strong>{item.fileName}</strong><small>{formatSize(item.fileSize)}</small></span>
+        <span className="evidence-file-details"><strong>{item.fileName}</strong><small>{formatSize(item.fileSize)}</small>{showAudit && <><small>Created Date &amp; Time: {formatAuditDateTime(item.createdDate)} · {item.createdBy || '—'}</small><small>Last Modified Date &amp; Time: {formatAuditDateTime(item.modifiedDate)} · {item.modifiedBy || '—'}</small></>}</span>
         <button type="button" title={`Preview ${item.fileName}`} aria-label={`Preview ${item.fileName}`} onClick={() => openFile(item, 'preview')}><Eye size={16} /></button>
         <button type="button" title={`Download ${item.fileName}`} aria-label={`Download ${item.fileName}`} onClick={() => openFile(item, 'download')}><Download size={16} /></button>
         {!readOnly && <>

@@ -11,7 +11,7 @@ import { EVIDENCE_MODULES } from '../shared/evidenceModules.js';
 import { prepareEvidenceUpload } from './evidenceService.js';
 
 const admin = { id: 'admin-1', phone: '+15550000001', app_metadata: { role: 'admin' }, user_metadata: { full_name: 'Treasury Admin' } };
-const ownerHeadersWithoutPlotType = SHEETS.owners.headers.filter((header) => header !== 'PlotType');
+const ownerHeadersWithoutPlotType = SHEETS.owners.headers.filter((header) => !['PlotType', 'Last Modified Date & Time', 'Last Modified By'].includes(header));
 
 async function addEvidence(repository, moduleName, referenceId, user, evidenceType = 'Payment evidence', buffer = Buffer.from('%PDF-1.7\nEvidence\n%%EOF')) {
   const prepared = prepareEvidenceUpload({ originalName: 'proof.pdf', mimeType: 'application/pdf', buffer }, user);
@@ -51,6 +51,43 @@ test('creates the required transaction and evidence worksheets with headers', as
   });
 });
 
+test('migrates audit columns for existing financial-year and bank-balance records', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ssn-treasury-audit-migration-'));
+  const filePath = path.join(directory, 'treasury.xlsx');
+  try {
+    await writeExcelFile([
+      { sheet: SHEETS.owners.name, data: [SHEETS.owners.headers] },
+      { sheet: SHEETS.expenses.name, data: [SHEETS.expenses.headers] },
+      { sheet: SHEETS.maintenance.name, data: [SHEETS.maintenance.headers] },
+      {
+        sheet: SHEETS.financialYears.name,
+        data: [SHEETS.financialYears.headers.slice(0, 7), ['2026-27', '2026-04-01', '2027-03-31', 1500, 'Active', '2026-01-01', 'Treasury Admin']],
+      },
+      {
+        sheet: SHEETS.bankBalance.name,
+        data: [SHEETS.bankBalance.headers.slice(0, 3), [12345.67, '2026-01-02T03:04:05.000Z', 'Treasury Admin']],
+      },
+    ]).toFile(filePath);
+
+    const repository = new ExcelTreasuryRepository(filePath);
+    await repository.initialize();
+    const data = await repository.read();
+    const workbook = await readExcelFile(filePath);
+
+    assert.equal(data.financialYears[0].financialYear, '2026-27');
+    assert.equal(data.financialYears[0].createdDate, '2026-01-01');
+    assert.equal(data.financialYears[0].createdBy, 'Treasury Admin');
+    assert.equal(data.financialYears[0].modifiedDate, '');
+    assert.equal(data.bankBalance[0].bankBalance, 12345.67);
+    assert.equal(data.bankBalance[0].lastUpdatedDateTime, '2026-01-02T03:04:05.000Z');
+    assert.equal(data.bankBalance[0].updatedBy, 'Treasury Admin');
+    assert.deepEqual(workbook.find((sheet) => sheet.sheet === SHEETS.financialYears.name).data[0], SHEETS.financialYears.headers);
+    assert.deepEqual(workbook.find((sheet) => sheet.sheet === SHEETS.bankBalance.name).data[0], SHEETS.bankBalance.headers);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('stores the latest bank balance with timestamp and Admin attribution', async () => {
   await withRepository(async (repository) => {
     const owner = { id: 'owner-1', app_metadata: { role: 'owner', ownerId: 'OWN-00001' } };
@@ -58,6 +95,10 @@ test('stores the latest bank balance with timestamp and Admin attribution', asyn
       bankBalance: null,
       lastUpdatedDateTime: '',
       updatedBy: '',
+      createdDate: '',
+      createdBy: '',
+      modifiedDate: '',
+      modifiedBy: '',
     });
     await assert.rejects(repository.getBankBalance(owner), /Administrator access is required/);
     await assert.rejects(repository.updateBankBalance({ bankBalance: 1200 }, owner), /Administrator access is required/);
@@ -69,7 +110,15 @@ test('stores the latest bank balance with timestamp and Admin attribution', asyn
     assert.equal(updated.bankBalance, 123456.78);
     assert.equal(Number.isNaN(Date.parse(updated.lastUpdatedDateTime)), false);
     assert.equal(updated.updatedBy, 'Treasury Admin');
+    assert.equal(updated.createdBy, 'Treasury Admin');
+    assert.equal(updated.modifiedBy, 'Treasury Admin');
+    assert.equal(updated.createdDate, updated.modifiedDate);
     assert.deepEqual((await repository.read()).bankBalance, [updated]);
+    const updatedAgain = await repository.updateBankBalance({ bankBalance: '123457.89' }, admin);
+    assert.equal(updatedAgain.createdDate, updated.createdDate);
+    assert.equal(updatedAgain.createdBy, updated.createdBy);
+    assert.ok(Date.parse(updatedAgain.modifiedDate));
+    assert.equal(updatedAgain.modifiedBy, 'Treasury Admin');
     const ownerRecord = await repository.createOwner(ownerInput('Owner One', '+15550000009', 'Phase 1', 'A-09'), admin);
     const ownerSession = { id: ownerRecord.id, app_metadata: { role: 'owner', ownerId: ownerRecord.id } };
     assert.equal('bankBalance' in await repository.getData(ownerSession), false);
@@ -110,9 +159,13 @@ test('allows owner detail updates when an unchanged username is already duplicat
       data.owners.find((item) => item.ownerId === duplicate.id).username = owner.username;
     });
 
-    const updated = await repository.updateOwner(owner.id, { ...owner, name: 'Updated Sam Lee' });
+    const updated = await repository.updateOwner(owner.id, { ...owner, name: 'Updated Sam Lee' }, admin);
     assert.equal(updated.name, 'Updated Sam Lee');
     assert.equal(updated.username, owner.username);
+    assert.equal(updated.createdDate, owner.createdDate);
+    assert.equal(updated.createdBy, owner.createdBy);
+    assert.ok(Date.parse(updated.modifiedDate));
+    assert.equal(updated.modifiedBy, 'Treasury Admin');
     await assert.rejects(
       repository.updateOwner(owner.id, { ...updated, username: anotherOwner.username }),
       /username is already assigned/,
@@ -235,6 +288,8 @@ test('creates unique expenses and records approvals, rejection history, and paym
     const expense = await repository.createExpense({ ownerId: owner.id, title: 'Water pump repair', description: 'Replace motor', amount: 12500, expenseType: 'Phase 1 Park' }, ownerSession);
     assert.match(expense.id, /^EXP-/);
     assert.equal(expense.status, 'Pending');
+    assert.ok(Date.parse(expense.createdDate));
+    assert.equal(expense.createdBy, owner.id);
     assert.equal('attachmentFile' in expense, false);
     const otherExpense = await repository.createExpense({
       title: 'Special purchase', description: 'Custom equipment', amount: 850, expenseType: 'Other',
@@ -253,6 +308,10 @@ test('creates unique expenses and records approvals, rejection history, and paym
     }, admin);
     assert.equal(editedExpense.expense.expenseTypeDetails, 'Replacement equipment');
     assert.equal(editedExpense.expense.paymentNumber, '9876543210@upi');
+    assert.equal(editedExpense.expense.createdDate, otherExpense.createdDate);
+    assert.equal(editedExpense.expense.createdBy, otherExpense.createdBy);
+    assert.ok(Date.parse(editedExpense.expense.modifiedDate));
+    assert.equal(editedExpense.expense.modifiedBy, 'Treasury Admin');
     const persistedOtherExpense = (await repository.read()).expenses.find((item) => item.expenseId === otherExpense.id);
     assert.equal(persistedOtherExpense.expenseTypeDetails, 'Replacement equipment');
     assert.equal(persistedOtherExpense.paymentNumber, '9876543210@upi');
@@ -289,7 +348,13 @@ test('associates centralized expense evidence without exposing content in transa
     }, ownerSession);
     const [evidence] = await addEvidence(repository, EVIDENCE_MODULES.EXPENSE, expense.id, ownerSession, 'Invoice');
     assert.equal(evidence.fileName, 'proof.pdf');
-    assert.equal((await repository.getEvidence(EVIDENCE_MODULES.EXPENSE, expense.id, ownerSession)).length, 1);
+    const [listedEvidence] = await repository.getEvidence(EVIDENCE_MODULES.EXPENSE, expense.id, ownerSession);
+    assert.equal(listedEvidence.mappingId, evidence.mappingId);
+    assert.ok(Date.parse(listedEvidence.createdDate));
+    assert.ok(Date.parse(listedEvidence.modifiedDate));
+    const updatedExpense = (await repository.read()).expenses.find((item) => item.expenseId === expense.id);
+    assert.ok(Date.parse(updatedExpense.modifiedDate));
+    assert.equal(updatedExpense.modifiedBy, owner.id);
     assert.equal((await repository.getEvidenceCounts(EVIDENCE_MODULES.EXPENSE, [expense.id], ownerSession))[expense.id], 1);
     assert.equal(JSON.stringify(await repository.getData(ownerSession)).includes(evidence.evidenceId), false);
     await assert.rejects(repository.getEvidence(EVIDENCE_MODULES.EXPENSE, expense.id, {
@@ -335,6 +400,8 @@ test('creates and updates income records by financial quarter', async () => {
     assert.equal(income.incomeDate, '2026-07-01');
     assert.equal(income.description, 'Ticket sales');
     assert.equal(income.comments, 'Collected at the event');
+    assert.ok(Date.parse(income.createdDate));
+    assert.ok(income.createdBy);
 
     const updated = await repository.updateIncome(income.id, {
       title: income.title, description: income.description, amount: income.amount,
@@ -342,6 +409,9 @@ test('creates and updates income records by financial quarter', async () => {
     }, admin);
     assert.equal(updated.quarter, 'Q4');
     assert.equal(updated.incomeDate, '2027-01-01');
+    assert.equal(updated.createdDate, income.createdDate);
+    assert.equal(updated.createdBy, income.createdBy);
+    assert.ok(Date.parse(updated.modifiedDate));
     const approved = await repository.updateIncomeStatus(income.id, 'Approved', 'Verified receipt', admin);
     assert.equal(approved.comments, 'Collected at the event');
     assert.equal(approved.approvalComments, 'Verified receipt');
@@ -425,6 +495,23 @@ test('denies quarterly management mutations to Owner sessions', async () => {
   });
 });
 
+test('preserves financial-year creation metadata when configuration is updated', async () => {
+  await withRepository(async (repository) => {
+    const first = (await repository.saveFinancialYear({
+      financialYear: '2026-27', startDate: '2026-04-01', endDate: '2027-03-31', quarterlyAmount: 1500, status: 'Active',
+    }, admin));
+    const updated = await repository.saveFinancialYear({
+      financialYear: '2026-27', startDate: '2026-04-01', endDate: '2027-03-31', quarterlyAmount: 1750, status: 'Active',
+    }, admin);
+
+    assert.equal(updated.createdDate, first.createdDate);
+    assert.equal(updated.createdBy, first.createdBy);
+    assert.ok(Date.parse(updated.modifiedDate));
+    assert.equal(updated.modifiedBy, 'Treasury Admin');
+    assert.equal((await repository.read()).financialYears[0].quarterlyAmount, 1750);
+  });
+});
+
 test('generates one ₹1,500 quarterly maintenance record for the selected Owner and scopes Owner data', async () => {
   await withRepository(async (repository) => {
     const mia = await repository.createOwner(ownerInput('Mia Park', '+15551000020', 'Phase 1', 'A-20'), admin);
@@ -436,6 +523,8 @@ test('generates one ₹1,500 quarterly maintenance record for the selected Owner
     assert.equal(first.created.length, 1);
     assert.equal(first.created[0].ownerId, mia.id);
     assert.equal(first.created[0].paymentAmount, QUARTERLY_MAINTENANCE_AMOUNT);
+    assert.ok(Date.parse(first.created[0].createdDate));
+    assert.equal(first.created[0].createdBy, 'Treasury Admin');
     assert.equal(first.quarterlyAmount, 1500);
     assert.equal(duplicate.created.length, 0);
     assert.equal(duplicate.skipped, 1);
@@ -449,6 +538,10 @@ test('generates one ₹1,500 quarterly maintenance record for the selected Owner
     const paidRecord = (await repository.read()).maintenance.find((item) => item.ownerId === mia.id && item.quarter === 'Q2');
     assert.equal(paidRecord.status, 'Paid');
     assert.equal(paidRecord.paidAmount, paidRecord.paymentAmount);
+    assert.equal(paidRecord.createdDate, first.created[0].createdDate);
+    assert.equal(paidRecord.createdBy, first.created[0].createdBy);
+    assert.ok(Date.parse(paidRecord.modifiedDate));
+    assert.equal(paidRecord.modifiedBy, 'Treasury Admin');
     const miaSession = {
       id: mia.id,
       phone: mia.phone,

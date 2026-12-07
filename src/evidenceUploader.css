@@ -216,6 +216,16 @@
   white-space: nowrap;
 }
 
+.evidence-list-audit .evidence-file-details {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.evidence-list-audit .evidence-file-details small {
+  font-size: 9px;
+}
+
 .evidence-list li > button,
 .evidence-replace,
 .evidence-preview header button {

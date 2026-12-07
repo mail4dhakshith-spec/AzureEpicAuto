@@ -4,6 +4,7 @@ import { validatePassword, verifyPassword } from './auth.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { copyFile, readFile as readFileBytes, writeFile as writeFileBytes } from 'node:fs/promises';
 import { EVIDENCE_MODULES, EVIDENCE_TYPES, MAX_EVIDENCE_FILES_PER_TRANSACTION } from '../shared/evidenceModules.js';
+import { sortByLatestActivity } from '../shared/audit.js';
 import { unzipSync, zipSync } from 'fflate';
 import readExcelFile from 'read-excel-file/node';
 import writeExcelFile from 'write-excel-file/node';
@@ -17,33 +18,33 @@ export const EXPENSE_TYPES = ['Phase 1 Park', 'Phase 2 Park', 'Road', 'Phase 3 P
 export const SHEETS = {
   owners: {
     name: 'Owner Details',
-    headers: ['Owner ID', 'User Name', 'Password', 'Name', 'Mobile Number', 'Email', 'Phase', 'Plot Number', 'Address', 'Secondary Mobile Number', 'Secondary Email', 'Created Date', 'Created By', 'Role', 'Move-In Date', 'PlotType'],
-    fields: ['ownerId', 'username', 'password', 'name', 'mobileNumber', 'email', 'phase', 'plotNumber', 'address', 'secondaryMobileNumber', 'secondaryEmail', 'createdDate', 'createdBy', 'role', 'moveInDate', 'plotType'],
+    headers: ['Owner ID', 'User Name', 'Password', 'Name', 'Mobile Number', 'Email', 'Phase', 'Plot Number', 'Address', 'Secondary Mobile Number', 'Secondary Email', 'Created Date', 'Created By', 'Role', 'Move-In Date', 'PlotType', 'Last Modified Date & Time', 'Last Modified By'],
+    fields: ['ownerId', 'username', 'password', 'name', 'mobileNumber', 'email', 'phase', 'plotNumber', 'address', 'secondaryMobileNumber', 'secondaryEmail', 'createdDate', 'createdBy', 'role', 'moveInDate', 'plotType', 'modifiedDate', 'modifiedBy'],
   },
   expenses: {
     name: 'Expense Details',
-    headers: ['Expense ID', 'Title', 'Description', 'Comment', 'Amount', 'Approved By', 'Requested By', 'Status', 'Expense Type', 'Financial Year', 'Expense Type Details', 'Payment Number / UPI ID'],
-    fields: ['expenseId', 'title', 'description', 'comment', 'amount', 'approvedBy', 'requestedBy', 'status', 'expenseType', 'financialYear', 'expenseTypeDetails', 'paymentNumber'],
+    headers: ['Expense ID', 'Title', 'Description', 'Comment', 'Amount', 'Approved By', 'Requested By', 'Status', 'Expense Type', 'Financial Year', 'Expense Type Details', 'Payment Number / UPI ID', 'Created Date & Time', 'Created By', 'Last Modified Date & Time', 'Last Modified By'],
+    fields: ['expenseId', 'title', 'description', 'comment', 'amount', 'approvedBy', 'requestedBy', 'status', 'expenseType', 'financialYear', 'expenseTypeDetails', 'paymentNumber', 'createdDate', 'createdBy', 'modifiedDate', 'modifiedBy'],
   },
   maintenance: {
     name: 'Maintenance Payment Details',
-    headers: ['Owner ID', 'Owner Name', 'Title', 'Quarter', 'Plot Number', 'Phase Number', 'Payment Amount', 'Status', 'Created Date', 'Created By', 'Payment Date', 'Payment Method', 'Reference', 'Financial Year', 'Paid Amount', 'Remarks'],
-    fields: ['ownerId', 'ownerName', 'title', 'quarter', 'plotNumber', 'phaseNumber', 'paymentAmount', 'status', 'createdDate', 'createdBy', 'paymentDate', 'paymentMethod', 'reference', 'financialYear', 'paidAmount', 'remarks'],
+    headers: ['Owner ID', 'Owner Name', 'Title', 'Quarter', 'Plot Number', 'Phase Number', 'Payment Amount', 'Status', 'Created Date', 'Created By', 'Payment Date', 'Payment Method', 'Reference', 'Financial Year', 'Paid Amount', 'Remarks', 'Last Modified Date & Time', 'Last Modified By'],
+    fields: ['ownerId', 'ownerName', 'title', 'quarter', 'plotNumber', 'phaseNumber', 'paymentAmount', 'status', 'createdDate', 'createdBy', 'paymentDate', 'paymentMethod', 'reference', 'financialYear', 'paidAmount', 'remarks', 'modifiedDate', 'modifiedBy'],
   },
   income: {
     name: 'Income Details',
-    headers: ['Income ID', 'Income Title', 'Description', 'Income Amount', 'Income Date', 'Financial Year', 'Income Status', 'Requested By', 'Approved By', 'Approved Date', 'Created Date', 'Comments', 'Quarter', 'Approval Comments'],
-    fields: ['incomeId', 'title', 'description', 'amount', 'incomeDate', 'financialYear', 'status', 'requestedBy', 'approvedBy', 'approvedDate', 'createdDate', 'comments', 'quarter', 'approvalComments'],
+    headers: ['Income ID', 'Income Title', 'Description', 'Income Amount', 'Income Date', 'Financial Year', 'Income Status', 'Requested By', 'Approved By', 'Approved Date', 'Created Date', 'Comments', 'Quarter', 'Approval Comments', 'Created By', 'Last Modified Date & Time', 'Last Modified By'],
+    fields: ['incomeId', 'title', 'description', 'amount', 'incomeDate', 'financialYear', 'status', 'requestedBy', 'approvedBy', 'approvedDate', 'createdDate', 'comments', 'quarter', 'approvalComments', 'createdBy', 'modifiedDate', 'modifiedBy'],
   },
   financialYears: {
     name: 'Financial Year Configuration',
-    headers: ['Financial Year', 'Start Date', 'End Date', 'Quarterly Amount', 'Status', 'Created Date', 'Created By'],
-    fields: ['financialYear', 'startDate', 'endDate', 'quarterlyAmount', 'status', 'createdDate', 'createdBy'],
+    headers: ['Financial Year', 'Start Date', 'End Date', 'Quarterly Amount', 'Status', 'Created Date', 'Created By', 'Last Modified Date & Time', 'Last Modified By'],
+    fields: ['financialYear', 'startDate', 'endDate', 'quarterlyAmount', 'status', 'createdDate', 'createdBy', 'modifiedDate', 'modifiedBy'],
   },
   bankBalance: {
     name: 'Bank Balance',
-    headers: ['Bank Balance', 'Last Updated Date & Time', 'Updated By'],
-    fields: ['bankBalance', 'lastUpdatedDateTime', 'updatedBy'],
+    headers: ['Bank Balance', 'Last Updated Date & Time', 'Updated By', 'Created Date & Time', 'Created By', 'Last Modified Date & Time', 'Last Modified By'],
+    fields: ['bankBalance', 'lastUpdatedDateTime', 'updatedBy', 'createdDate', 'createdBy', 'modifiedDate', 'modifiedBy'],
   },
   evidence: {
     name: 'Evidence',
@@ -82,6 +83,12 @@ function clean(value, maxLength = 500) {
 
 function isoDate(value = new Date()) {
   return new Date(value).toISOString().slice(0, 10);
+}
+
+function stampModified(record, user, timestamp = new Date().toISOString()) {
+  record.modifiedDate = timestamp;
+  record.modifiedBy = actorName(user);
+  return record;
 }
 
 function financialYearFromDate(value) {
@@ -214,7 +221,7 @@ function deactivateEvidenceMappings(data, moduleName, referenceId, user) {
 }
 
 function actorName(user) {
-  return clean(user.user_metadata?.full_name || user.user_metadata?.name || user.phone || user.id, 100);
+  return clean(user?.user_metadata?.full_name || user?.user_metadata?.name || user?.phone || user?.id || 'system', 100);
 }
 
 function storeOwnerPassword(password) {
@@ -316,10 +323,16 @@ function cellsToRecords(definition, rows) {
     });
   }
   if (maintenanceSheet) return recordsFromHeaderMappedSheet(definition, rows, 10);
+  if (definition.name === 'Financial Year Configuration') return recordsFromHeaderMappedSheet(definition, rows, 5);
+  if (definition.name === 'Bank Balance') return recordsFromHeaderMappedSheet(definition, rows, 3);
   const ownerHeaderBases = ownerSheet
     ? [
+      definition.headers,
       definition.headers.filter((header) => header !== 'PlotType'),
       definition.headers.filter((header) => !['PlotType', 'Move-In Date'].includes(header)),
+      definition.headers.filter((header) => !['Last Modified Date & Time', 'Last Modified By'].includes(header)),
+      definition.headers.filter((header) => !['PlotType', 'Last Modified Date & Time', 'Last Modified By'].includes(header)),
+      definition.headers.filter((header) => !['PlotType', 'Move-In Date', 'Last Modified Date & Time', 'Last Modified By'].includes(header)),
     ]
     : [];
   const ownerHeaderVariants = ownerHeaderBases.flatMap((headers) => {
@@ -667,8 +680,10 @@ export class ExcelTreasuryRepository {
           fileSize: Number(evidence.fileSize),
           evidenceType: mapping.evidenceType,
           description: mapping.description,
-          createdDate: evidence.createdDate,
-          createdBy: evidence.createdBy,
+          createdDate: mapping.createdDate || evidence.createdDate,
+          createdBy: mapping.createdBy || evidence.createdBy,
+          modifiedDate: mapping.modifiedDate || evidence.modifiedDate,
+          modifiedBy: mapping.modifiedBy || evidence.modifiedBy,
         };
       });
   }
@@ -720,7 +735,7 @@ export class ExcelTreasuryRepository {
 
   async addEvidence({ moduleName, referenceId, evidenceType, description = '', prepared, replaceMappingId = '', user }) {
     return this.transaction((data) => {
-      const { scopeOwnerId } = this.evidenceAccess(data, moduleName, referenceId, user, true);
+      const { record, scopeOwnerId } = this.evidenceAccess(data, moduleName, referenceId, user, true);
       if (!Array.isArray(prepared) || !prepared.length || prepared.length > MAX_EVIDENCE_FILES_PER_TRANSACTION) {
         throw Object.assign(new Error(`Choose between 1 and ${MAX_EVIDENCE_FILES_PER_TRANSACTION} evidence files.`), { status: 400 });
       }
@@ -741,6 +756,7 @@ export class ExcelTreasuryRepository {
       }
       const now = new Date().toISOString();
       const actor = evidenceActor(user);
+      stampModified(record, user, now);
       const metadata = new Map((data.evidence || []).map((item) => [String(item.evidenceId), item]));
       const newMappings = [];
       for (const item of prepared) {
@@ -821,9 +837,10 @@ export class ExcelTreasuryRepository {
     return this.transaction((data) => {
       const mapping = (data.evidenceMapping || []).find((item) => item.mappingId === String(mappingId) && item.isActive);
       if (!mapping) throw Object.assign(new Error('Evidence association not found.'), { status: 404 });
-      this.evidenceAccess(data, mapping.moduleName, mapping.referenceId, user, true);
+      const { record } = this.evidenceAccess(data, mapping.moduleName, mapping.referenceId, user, true);
       const now = new Date().toISOString();
       const actor = evidenceActor(user);
+      stampModified(record, user, now);
       mapping.isActive = false;
       mapping.modifiedDate = now;
       mapping.modifiedBy = actor;
@@ -901,8 +918,14 @@ export class ExcelTreasuryRepository {
     const filteredExpenses = selectedFinancialYear
       ? data.expenses.filter((item) => String(item.financialYear || '').trim() === selectedFinancialYear || (!item.financialYear && financialYearFromDate(item.createdDate || item.submittedAt) === selectedFinancialYear))
       : data.expenses;
-    const memberData = { ...data, owners: ownerRecords, maintenance: filteredMaintenance, expenses: filteredExpenses };
-    if (user.app_metadata.role === 'admin') {
+    const isAdmin = user.app_metadata.role === 'admin';
+    const memberData = {
+      ...data,
+      owners: isAdmin ? sortByLatestActivity(ownerRecords) : ownerRecords,
+      maintenance: isAdmin ? sortByLatestActivity(filteredMaintenance) : filteredMaintenance,
+      expenses: isAdmin ? sortByLatestActivity(filteredExpenses) : filteredExpenses,
+    };
+    if (isAdmin) {
       const overview = this.toOverviewData(memberData);
       const financialSummary = buildAdminFinancialSummary({
         maintenance: filteredMaintenance,
@@ -946,13 +969,13 @@ export class ExcelTreasuryRepository {
 
   toOverviewData(data) {
     const clientData = this.toClientData(data);
-    const maintenance = clientData.maintenance.map(({ id, ownerId, owner, title, quarter, phaseNumber, createdDate, status, paymentAmount, amount, date, method, reference }) => ({
-      id, ownerId, owner, title, quarter, phaseNumber, createdDate, status, paymentAmount, amount, date, method, reference,
+    const maintenance = clientData.maintenance.map(({ id, ownerId, owner, title, quarter, phaseNumber, createdDate, createdBy, modifiedDate, modifiedBy, status, paymentAmount, amount, date, method, reference }) => ({
+      id, ownerId, owner, title, quarter, phaseNumber, createdDate, createdBy, modifiedDate, modifiedBy, status, paymentAmount, amount, date, method, reference,
     }));
     return {
       ownerCount: data.owners.length,
-      expenses: clientData.expenses.map(({ id, title, description, expenseType, expenseTypeDetails, paymentNumber, submittedAt, status, amount, owner }) => ({
-        id, title, description, expenseType, expenseTypeDetails, paymentNumber, submittedAt, status, amount, owner,
+      expenses: clientData.expenses.map(({ id, title, description, expenseType, expenseTypeDetails, paymentNumber, submittedAt, createdDate, createdBy, modifiedDate, modifiedBy, status, amount, owner }) => ({
+        id, title, description, expenseType, expenseTypeDetails, paymentNumber, submittedAt, createdDate, createdBy, modifiedDate, modifiedBy, status, amount, owner,
       })),
       maintenance,
       payments: maintenance,
@@ -993,7 +1016,7 @@ export class ExcelTreasuryRepository {
         secondaryEmail: clean(input.secondaryEmail, 160),
         moveInDate: clean(input.moveInDate, 10),
         plotType: clean(input.plotType, 40),
-        createdDate: isoDate(),
+        createdDate: new Date().toISOString(),
         createdBy: actorName(user),
         role: 'Member',
       };
@@ -1004,7 +1027,7 @@ export class ExcelTreasuryRepository {
     });
   }
 
-  async updateOwner(ownerId, input) {
+  async updateOwner(ownerId, input, user = {}) {
     return this.transaction(async (data) => {
       const index = data.owners.findIndex((owner) => owner.ownerId === String(ownerId));
       if (index < 0) throw new Error('Owner not found.');
@@ -1032,6 +1055,7 @@ export class ExcelTreasuryRepository {
         data.owners.filter((owner) => owner.ownerId !== current.ownerId),
         { skipUsernameDuplicate: normalizedText(updated.username) === normalizedText(current.username) },
       );
+      stampModified(updated, user);
       data.owners[index] = updated;
       return publicOwner(updated);
     });
@@ -1061,9 +1085,13 @@ export class ExcelTreasuryRepository {
         address: input.address === undefined ? current.address : clean(input.address, 300),
       };
       this.validateOwner(updated, data.owners.filter((owner) => owner.ownerId !== ownerId));
+      stampModified(updated, user);
       data.owners[index] = updated;
       for (const payment of data.maintenance) {
-        if (payment.ownerId === ownerId) payment.ownerName = updated.name;
+        if (payment.ownerId === ownerId && payment.ownerName !== updated.name) {
+          payment.ownerName = updated.name;
+          stampModified(payment, user);
+        }
       }
       return publicOwner(updated);
     });
@@ -1078,6 +1106,7 @@ export class ExcelTreasuryRepository {
       if (newPassword !== confirmPassword) throw new Error('New password and confirmation do not match.');
       if (await verifyPassword(newPassword, owner.password)) throw new Error('New password must be different from the current password.');
       owner.password = storeOwnerPassword(newPassword);
+      stampModified(owner, user);
       return { passwordUpdated: true };
     });
   }
@@ -1128,7 +1157,7 @@ export class ExcelTreasuryRepository {
           secondaryEmail: clean(input.secondaryEmail, 160),
           moveInDate: clean(input.moveInDate, 10),
           plotType: clean(input.plotType, 40),
-          createdDate: isoDate(),
+          createdDate: new Date().toISOString(),
           createdBy: actorName(user),
           role: 'Member',
         };
@@ -1182,6 +1211,10 @@ export class ExcelTreasuryRepository {
       bankBalance: Number.isFinite(balance) ? balance : null,
       lastUpdatedDateTime: String(record?.lastUpdatedDateTime || ''),
       updatedBy: String(record?.updatedBy || ''),
+      createdDate: String(record?.createdDate || ''),
+      createdBy: String(record?.createdBy || ''),
+      modifiedDate: String(record?.modifiedDate || ''),
+      modifiedBy: String(record?.modifiedBy || ''),
     };
   }
 
@@ -1194,12 +1227,23 @@ export class ExcelTreasuryRepository {
       || !Number.isFinite(balance) || balance < 0 || balance > Number.MAX_SAFE_INTEGER / 100) {
       throw new Error('Enter a valid non-negative bank balance.');
     }
-    const record = {
-      bankBalance: Math.round(balance * 100) / 100,
-      lastUpdatedDateTime: new Date().toISOString(),
-      updatedBy: actorName(user),
-    };
     return this.transaction((data) => {
+      const current = (data.bankBalance || [])[0];
+      const timestamp = new Date().toISOString();
+      const actor = actorName(user);
+      const record = {
+        bankBalance: Math.round(balance * 100) / 100,
+        lastUpdatedDateTime: timestamp,
+        updatedBy: actor,
+        createdDate: current?.createdDate || '',
+        createdBy: current?.createdBy || '',
+        modifiedDate: timestamp,
+        modifiedBy: actor,
+      };
+      if (!current) {
+        record.createdDate = timestamp;
+        record.createdBy = actor;
+      }
       data.bankBalance = [record];
       return record;
     });
@@ -1215,10 +1259,28 @@ export class ExcelTreasuryRepository {
       if (!/^\d{4}-\d{2}$/.test(financialYear)) throw new Error('Enter the financial year as YYYY-YY.');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) throw new Error('Enter valid financial year start and end dates.');
       if (!Number.isFinite(quarterlyAmount) || quarterlyAmount <= 0) throw new Error('Enter a valid quarterly maintenance amount.');
-      const status = input.status === 'Inactive' ? 'Inactive' : 'Active';
-      if (status === 'Active') for (const item of data.financialYears || []) item.status = 'Inactive';
       const existing = (data.financialYears || []).find((item) => item.financialYear === financialYear);
-      const record = { financialYear, startDate, endDate, quarterlyAmount, status, createdDate: existing?.createdDate || isoDate(), createdBy: actorName(user) };
+      const status = input.status === 'Inactive' ? 'Inactive' : 'Active';
+      const timestamp = new Date().toISOString();
+      if (status === 'Active') {
+        for (const item of data.financialYears || []) {
+          if (item !== existing && item.status !== 'Inactive') {
+            item.status = 'Inactive';
+            stampModified(item, user, timestamp);
+          }
+        }
+      }
+      const record = {
+        financialYear,
+        startDate,
+        endDate,
+        quarterlyAmount,
+        status,
+        createdDate: existing ? existing.createdDate || '' : timestamp,
+        createdBy: existing ? existing.createdBy || '' : actorName(user),
+        modifiedDate: timestamp,
+        modifiedBy: actorName(user),
+      };
       data.financialYears = data.financialYears || [];
       if (existing) Object.assign(existing, record);
       else data.financialYears.push(record);
@@ -1245,7 +1307,8 @@ export class ExcelTreasuryRepository {
     const data = await this.read();
     const income = data.income.filter((item) => (!selectedFinancialYear || item.financialYear === selectedFinancialYear)
       && (user.app_metadata.role === 'admin' || item.requestedBy === String(user.app_metadata.ownerId || user.id)));
-    return income.map((item) => ({ ...item, id: item.incomeId }));
+    const records = income.map((item) => ({ ...item, id: item.incomeId }));
+    return user.app_metadata.role === 'admin' ? sortByLatestActivity(records) : records;
   }
 
   async createIncome(input, user) {
@@ -1273,7 +1336,8 @@ export class ExcelTreasuryRepository {
         requestedBy: String(user.app_metadata.ownerId || user.id || ''),
         approvedBy: '',
         approvedDate: '',
-        createdDate: isoDate(),
+        createdDate: new Date().toISOString(),
+        createdBy: actorName(user),
         comments: clean(input.comments, 1000),
       };
       data.income.push(record);
@@ -1297,6 +1361,7 @@ export class ExcelTreasuryRepository {
       if (!record.title || !Number.isFinite(record.amount) || record.amount <= 0) throw new Error('Enter a title and income amount greater than zero.');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(record.incomeDate) || !/^\d{4}-\d{2}$/.test(record.financialYear)) throw new Error('Enter a valid income date and financial year.');
       if (!QUARTERS.includes(record.quarter)) throw new Error('Choose a valid financial quarter.');
+      stampModified(record, user);
       return { ...record, id: record.incomeId };
     });
   }
@@ -1311,6 +1376,7 @@ export class ExcelTreasuryRepository {
       record.approvedBy = actorName(user);
       record.approvedDate = isoDate();
       record.approvalComments = clean(comments, 1000);
+      stampModified(record, user);
       return { ...record, id: record.incomeId };
     });
   }
@@ -1349,6 +1415,8 @@ export class ExcelTreasuryRepository {
         expenseType,
         expenseTypeDetails,
         paymentNumber: clean(input.paymentNumber, 120),
+        createdDate: new Date().toISOString(),
+        createdBy: actorName(user),
       };
       data.expenses.push(expense);
       return publicExpense(expense);
@@ -1380,6 +1448,7 @@ export class ExcelTreasuryRepository {
       expense.expenseTypeDetails = expenseTypeDetails;
       expense.paymentNumber = clean(input.paymentNumber, 120);
       expense.financialYear = financialYear;
+      stampModified(expense, user);
       return { expense: publicExpense(expense) };
     });
   }
@@ -1397,6 +1466,7 @@ export class ExcelTreasuryRepository {
           throw Object.assign(new Error('Upload payment evidence before marking this expense as paid.'), { status: 400 });
         }
         expense.status = 'Paid';
+        stampModified(expense, user);
         return publicExpense(expense);
       }
       if (publicExpense(expense).status !== 'Pending') throw new Error('Only pending expenses can be decided.');
@@ -1408,6 +1478,7 @@ export class ExcelTreasuryRepository {
         expense.approvedBy = actor;
         expense.status = 'Approved';
       }
+      stampModified(expense, user);
       return publicExpense(expense);
     });
   }
@@ -1460,7 +1531,7 @@ export class ExcelTreasuryRepository {
           phaseNumber: phaseMatch ? phaseMatch[0] : owner.phase,
           paymentAmount: amount,
           status: 'Pending',
-          createdDate: isoDate(),
+          createdDate: new Date().toISOString(),
           createdBy: actorName(user),
           paymentDate: '',
           paymentMethod: '',
@@ -1493,6 +1564,7 @@ export class ExcelTreasuryRepository {
       if (status === 'Paid' && !(Number(record.paidAmount) > 0)) {
         record.paidAmount = Number(record.paymentAmount) || 0;
       }
+      stampModified(record, user);
       return publicMaintenance(record);
     });
   }
@@ -1539,6 +1611,7 @@ export class ExcelTreasuryRepository {
       record.paidAmount = amountInCents / 100;
       record.remarks = clean(remarks, 500);
       record.status = 'Paid';
+      stampModified(record, user);
       return { payment: publicMaintenance(record) };
     });
   }
@@ -1585,6 +1658,7 @@ export class ExcelTreasuryRepository {
       record.paidAmount = amountInCents / 100;
       record.remarks = clean(remarks, 500);
       record.status = 'Pending Approval';
+      stampModified(record, user);
       return { payment: publicMaintenance(record) };
     });
   }

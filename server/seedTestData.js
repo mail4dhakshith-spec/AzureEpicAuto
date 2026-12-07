@@ -13,7 +13,7 @@ await repository.initialize();
 
 const ownerId = 'OWN-TEST-0001';
 const expenseId = 'EXP-TEST-0001';
-const today = new Date().toISOString().slice(0, 10);
+const now = new Date().toISOString();
 const created = await repository.transaction((data) => {
   const result = { owner: false, expense: false, maintenance: false };
   if (!data.owners.some((item) => item.ownerId === ownerId)) {
@@ -28,7 +28,7 @@ const created = await repository.transaction((data) => {
       address: 'TEST DATA ONLY - sample address',
       secondaryMobileNumber: '',
       secondaryEmail: '',
-      createdDate: today,
+      createdDate: now,
       createdBy: 'TEST DATA ONLY',
     });
     result.owner = true;
@@ -36,6 +36,8 @@ const created = await repository.transaction((data) => {
     const sampleOwner = data.owners.find((item) => item.ownerId === ownerId);
     if (!sampleOwner.username) {
       sampleOwner.username = 'ssn.test.owner';
+      sampleOwner.modifiedDate = now;
+      sampleOwner.modifiedBy = 'TEST DATA ONLY';
       result.ownerUsernameUpdated = true;
     }
   }
@@ -50,6 +52,8 @@ const created = await repository.transaction((data) => {
       approvedBy: '',
       requestedBy: '+15555550101',
       status: 'Pending',
+      createdDate: now,
+      createdBy: 'TEST DATA ONLY',
     });
     result.expense = true;
   }
@@ -63,7 +67,7 @@ const created = await repository.transaction((data) => {
       phaseNumber: '1',
       paymentAmount: 1500,
       status: 'Pending',
-      createdDate: today,
+      createdDate: now,
       createdBy: 'TEST DATA ONLY',
     });
     result.maintenance = true;

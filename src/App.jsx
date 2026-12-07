@@ -11,6 +11,7 @@ import { getApiUrl } from './apiUrl.js';
 import { buildMaintenanceWhatsAppMessage } from './maintenanceWhatsAppMessage.js';
 import { buildPhaseMaintenanceOverview, getCurrentFinancialQuarter, isMovedInOwner } from './phaseMaintenanceOverview.js';
 import EvidenceUploader, { EvidenceCount } from './EvidenceUploader.jsx';
+import { formatAuditDateTime, sortByLatestActivity } from '../shared/audit.js';
 import { EVIDENCE_MODULES, EVIDENCE_TYPES } from '../shared/evidenceModules.js';
 
 const API_URL = getApiUrl(window.location.hostname, import.meta.env.VITE_API_URL);
@@ -209,7 +210,20 @@ function isMaintenanceCollected(item) {
 
 function shortDate(value) {
   if (!value) return '—';
-  return new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short' }).format(new Date(`${value}T00:00:00`));
+  const dateValue = /^\d{4}-\d{2}-\d{2}$/.test(String(value))
+    ? `${value}T00:00:00+05:30`
+    : value;
+  return new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(dateValue));
+}
+
+function AuditDetails({ record }) {
+  const createdDate = record?.createdDate || record?.submittedAt;
+  const modifiedDate = record?.modifiedDate || record?.lastUpdatedDateTime;
+  const modifiedBy = record?.modifiedBy || record?.updatedBy;
+  return <span className="audit-details">
+    <small>Created Date &amp; Time: {formatAuditDateTime(createdDate)} · {record?.createdBy || '—'}</small>
+    <small>Last Modified Date &amp; Time: {formatAuditDateTime(modifiedDate)} · {modifiedBy || '—'}</small>
+  </span>;
 }
 
 function makeId(prefix, rows) {
@@ -1249,7 +1263,8 @@ function TreasuryApp({ role, user, onSignOut }) {
           <label>Title<input name="title" defaultValue={editingExpense?.title || ''} maxLength="120" placeholder="Expense title" required /></label>
           <label>Description<textarea name="description" rows="3" defaultValue={editingExpense?.description || ''} maxLength="1000" placeholder="Describe the expense" /></label>
           <label>Comment<textarea name="comment" rows="2" defaultValue={editingExpense?.comment || ''} maxLength="1000" placeholder="Additional details" /></label>
-          <EvidenceUploader ref={expenseEvidenceRef} moduleName={EVIDENCE_MODULES.EXPENSE} referenceId={editingExpense?.id || ''} deferUpload maxFiles={2} />
+          {role === 'admin' && editingExpense && <AuditDetails record={editingExpense} />}
+          <EvidenceUploader ref={expenseEvidenceRef} moduleName={EVIDENCE_MODULES.EXPENSE} referenceId={editingExpense?.id || ''} deferUpload maxFiles={2} showAudit={role === 'admin'} />
           <div className="form-footer"><span><ShieldCheck size={15} /> Evidence uploads when you submit</span><button className="button button-primary" disabled={busy}><Plus size={16} /> {editingExpense ? 'Save changes' : 'Submit request'}</button></div>
         </form>}
         {modal === 'maintenance' && <form className="record-form" onSubmit={generateQuarterlyMaintenance}>
@@ -1273,12 +1288,14 @@ function TreasuryApp({ role, user, onSignOut }) {
           <div className="form-grid"><label>Secondary mobile<input name="secondaryMobileNumber" type="tel" defaultValue={editingOwner?.secondaryPhone || ''} /></label><label>Secondary email<input name="secondaryEmail" type="email" defaultValue={editingOwner?.secondaryEmail || ''} /></label></div>
           <label>Move-In Date<input name="moveInDate" type="date" defaultValue={editingOwner?.moveInDate || ''} required /></label>
           <label>Password<input name="password" type="password" autoComplete="new-password" minLength="6" maxLength="256" required={!editingOwner} placeholder={editingOwner ? 'Leave blank to keep current password' : 'At least 6 characters'} /></label>
-          <EvidenceUploader ref={ownerEvidenceRef} moduleName={EVIDENCE_MODULES.OWNER} referenceId={editingOwner?.id || ''} deferUpload maxFiles={2} />
+          {role === 'admin' && editingOwner && <AuditDetails record={editingOwner} />}
+          <EvidenceUploader ref={ownerEvidenceRef} moduleName={EVIDENCE_MODULES.OWNER} referenceId={editingOwner?.id || ''} deferUpload maxFiles={2} showAudit={role === 'admin'} />
           <div className="form-footer"><span><ShieldCheck size={15} /> Password is saved directly in the Excel database</span><button className="button button-primary" disabled={busy}><Plus size={16} /> {editingOwner ? 'Save changes' : 'Add owner'}</button></div>
         </form>}
       </Modal>}
       {editingMaintenance && <Modal title={!isMyAccountWorkspace ? 'Edit maintenance payment' : 'Submit maintenance payment'} onClose={() => { setEditingMaintenance(null); }}>
         <div className="maintenance-detail-panel" data-tour-target="payment-summary">
+          {!isMyAccountWorkspace && <AuditDetails record={editingMaintenance} />}
           <div className="detail-grid">
             <span>Financial year</span><strong>{editingMaintenance.financialYear || 'Unassigned'}</strong>
             <span>Quarter</span><strong>{editingMaintenance.quarter}</strong>
@@ -1296,7 +1313,7 @@ function TreasuryApp({ role, user, onSignOut }) {
               <label>Payment method<select name="paymentMethod" defaultValue={editingMaintenance.paymentMethod || ''} required><option value="" disabled>Select method</option><option>UPI</option><option>Bank transfer</option><option>Cash</option><option>Other</option></select></label>
               <label>Transaction reference<input name="reference" maxLength="120" defaultValue={editingMaintenance.reference || ''} placeholder="Optional reference number" /></label>
               <label>Remarks<textarea name="remarks" rows="2" maxLength="500" defaultValue={editingMaintenance.remarks || ''} placeholder="Optional note" /></label>
-              <div data-tour-target="payment-upload"><EvidenceUploader ref={maintenanceEvidenceRef} moduleName={EVIDENCE_MODULES.MAINTENANCE} referenceId={editingMaintenance.id} evidenceType={EVIDENCE_TYPES.PAYMENT} deferUpload maxFiles={2} /></div>
+              <div data-tour-target="payment-upload"><EvidenceUploader ref={maintenanceEvidenceRef} moduleName={EVIDENCE_MODULES.MAINTENANCE} referenceId={editingMaintenance.id} evidenceType={EVIDENCE_TYPES.PAYMENT} deferUpload maxFiles={2} showAudit /></div>
               <div className="evidence-hint">Evidence uploads when you save. Paid amount must cover the full maintenance amount.</div>
               <div className="form-footer"><span><ShieldCheck size={15} /> Saved to the maintenance record</span><button className="button button-primary" disabled={busy}><Check size={15} /> Save &amp; mark Paid</button></div>
             </form>
@@ -1312,11 +1329,11 @@ function TreasuryApp({ role, user, onSignOut }) {
               </div>
               <label>Transaction reference<input name="reference" maxLength="120" defaultValue={editingMaintenance.reference || ''} placeholder="Optional reference number" /></label>
               <label>Remarks<textarea name="remarks" rows="2" maxLength="500" defaultValue={editingMaintenance.remarks || ''} placeholder="Optional note for Admin" /></label>
-              <div data-tour-target="payment-upload"><EvidenceUploader ref={maintenanceEvidenceRef} moduleName={EVIDENCE_MODULES.MAINTENANCE} referenceId={editingMaintenance.id} evidenceType={EVIDENCE_TYPES.PAYMENT} deferUpload maxFiles={2} /></div>
+              <div data-tour-target="payment-upload"><EvidenceUploader ref={maintenanceEvidenceRef} moduleName={EVIDENCE_MODULES.MAINTENANCE} referenceId={editingMaintenance.id} evidenceType={EVIDENCE_TYPES.PAYMENT} deferUpload maxFiles={2} showAudit={false} /></div>
               <div className="evidence-hint">Evidence uploads when you submit. Paid amount must cover the full maintenance amount.</div>
               <div className="form-footer"><span><ShieldCheck size={15} /> Evidence is private to you and Admin</span><button data-tour-target="payment-submit" className="button button-primary" disabled={busy}><Paperclip size={15} /> Submit Evidence</button></div>
             </form>
-            : <><div data-tour-target="payment-upload"><EvidenceUploader moduleName={EVIDENCE_MODULES.MAINTENANCE} referenceId={editingMaintenance.id} evidenceType={EVIDENCE_TYPES.PAYMENT} readOnly maxFiles={2} /></div><p className={`maintenance-review-note ${editingMaintenance.status === 'Pending Approval' ? 'waiting' : ''}`}>
+            : <><div data-tour-target="payment-upload"><EvidenceUploader moduleName={EVIDENCE_MODULES.MAINTENANCE} referenceId={editingMaintenance.id} evidenceType={EVIDENCE_TYPES.PAYMENT} readOnly maxFiles={2} showAudit={!isMyAccountWorkspace} /></div><p className={`maintenance-review-note ${editingMaintenance.status === 'Pending Approval' ? 'waiting' : ''}`}>
               {editingMaintenance.status === 'Pending Approval'
                 ? 'Your evidence is awaiting Admin approval. Duplicate submissions are disabled.'
                 : 'This payment is read-only. Only pending or rejected records can be submitted.'}
@@ -1548,10 +1565,6 @@ function BankBalancePage({ bankBalance, loading, loadError, onSave }) {
     }
   }
 
-  const updatedAt = bankBalance?.lastUpdatedDateTime
-    ? new Date(bankBalance.lastUpdatedDateTime).toLocaleString()
-    : 'Not updated';
-
   return <>
     <PageHeading eyebrow="ADMIN FINANCES" title="Bank Balance" description="View and update the current bank account balance." />
     <section className="panel bank-balance-page">
@@ -1564,7 +1577,7 @@ function BankBalancePage({ bankBalance, loading, loadError, onSave }) {
         <label>Updated bank balance<input type="number" name="bankBalance" min="0" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} required disabled={saving || loading} /></label>
         <button className="button button-primary" type="submit" disabled={saving || loading}>{saving ? 'Saving…' : 'Save / Update'}</button>
       </form>
-      <div className="bank-balance-metadata"><span>Last updated <strong>{updatedAt}</strong></span><span>Updated by <strong>{bankBalance?.updatedBy || '—'}</strong></span></div>
+      <AuditDetails record={bankBalance} />
       {feedback && <p className={`profile-feedback ${feedback.type}`} role={feedback.type === 'error' ? 'alert' : 'status'}>{feedback.message}</p>}
     </section>
   </>;
@@ -1619,6 +1632,7 @@ function Dashboard({ data, bankBalance, bankBalanceLoading, bankBalanceError, se
           <div><span>Current Outstanding</span><strong>{moneyWithCents(currentOutstanding)}</strong></div>
           <div><span>Discrepancy Amount</span><strong className="bank-balance-discrepancy">{bankBalance?.bankBalance != null ? moneyWithCents(Number(bankBalance.bankBalance) - currentOutstanding) : '—'}</strong></div>
         </div>
+        {bankBalance && <AuditDetails record={bankBalance} />}
       </section>
     </section>
     <section className="panel overall-collected-chart-panel" aria-labelledby="overall-collected-chart-heading">
@@ -1862,13 +1876,14 @@ function PhaseMaintenanceOverview({ owners, maintenance, financialYear, quarter,
         <p>FY {financialYear} · {details.quarter === 'All quarters' ? 'All quarters' : details.quarter}</p>
         {details.owners.length === 0 ? <EmptyState text={`No ${details.status.toLowerCase()} owners for this phase and period.`} /> : <div className="table-wrap">
           <table className="data-table">
-            <thead><tr><th>OWNER</th><th>PLOT</th><th>PHASE</th><th>MOBILE</th><th>PAYMENT STATUS</th></tr></thead>
+            <thead><tr><th>OWNER</th><th>PLOT</th><th>PHASE</th><th>MOBILE</th><th>PAYMENT STATUS</th><th>RECORD AUDIT</th></tr></thead>
             <tbody>{details.owners.map((item) => <tr key={item.owner.id}>
               <td>{item.owner.name}</td>
               <td>{item.owner.plotNumber}</td>
               <td>{item.owner.phase}</td>
               <td>{item.owner.phone || item.owner.mobileNumber || '—'}</td>
               <td><div className="phase-owner-statuses">{item.periods.map((period) => <StatusPill key={period.quarter} status={period.status} />)}</div></td>
+              <td><AuditDetails record={item.owner} /></td>
             </tr>)}</tbody>
           </table>
         </div>}
@@ -1882,11 +1897,14 @@ function MetricCard({ label, value, delta, note, tone, icon: Icon }) {
 }
 
 function ActivityTable({ data, onSelect, canDelete = false, onDelete }) {
-  const items = [
+  const records = [
     ...data.expenses.map((item) => ({ ...item, type: 'Expense', date: item.submittedAt })),
     ...data.payments.map((item) => ({ ...item, type: 'Payment', date: item.date, description: item.title || item.method || 'Maintenance payment', category: item.quarter || item.reference || 'Maintenance', status: item.status || 'Paid' })),
-  ].sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 5);
-  return <div className="table-wrap"><table className="data-table"><thead><tr><th>ACTIVITY</th><th>OWNER</th><th>DATE</th><th>AMOUNT</th><th>STATUS</th><th />{canDelete && <th>ACTIONS</th>}</tr></thead><tbody>{items.map((item) => <tr key={`${item.type}-${item.id}`} onClick={onSelect ? () => onSelect(item) : undefined}><td><span className={`row-type-icon ${item.type === 'Payment' ? 'payment-type' : ''}`}>{item.type === 'Payment' ? <ArrowUpRight size={15} /> : <FileText size={15} />}</span><span className="activity-name"><strong>{item.description}</strong><small>{item.id} <i /> {item.category}</small></span></td><td>{item.owner || '—'}</td><td>{shortDate(item.date)}</td><td className="amount-cell">{money(item.amount)}</td><td><StatusPill status={item.status} /></td><td>{onSelect && <ChevronRight size={15} className="table-chevron" />}</td>{canDelete && <td><button className="icon-button row-delete" type="button" title="Delete record" aria-label={`Delete ${item.description}`} onClick={(event) => { event.stopPropagation(); onDelete(item); }}><Trash2 size={15} /></button></td>}</tr>)}</tbody></table></div>;
+  ];
+  const items = (canDelete
+    ? sortByLatestActivity(records)
+    : records.sort((left, right) => new Date(right.date) - new Date(left.date))).slice(0, 5);
+  return <div className="table-wrap"><table className="data-table"><thead><tr><th>ACTIVITY</th><th>OWNER</th><th>DATE</th><th>AMOUNT</th><th>STATUS</th>{canDelete && <th>RECORD AUDIT</th>}<th />{canDelete && <th>ACTIONS</th>}</tr></thead><tbody>{items.map((item) => <tr key={`${item.type}-${item.id}`} onClick={onSelect ? () => onSelect(item) : undefined}><td><span className={`row-type-icon ${item.type === 'Payment' ? 'payment-type' : ''}`}>{item.type === 'Payment' ? <ArrowUpRight size={15} /> : <FileText size={15} />}</span><span className="activity-name"><strong>{item.description}</strong><small>{item.id} <i /> {item.category}</small></span></td><td>{item.owner || '—'}</td><td>{shortDate(item.date)}</td><td className="amount-cell">{money(item.amount)}</td><td><StatusPill status={item.status} /></td>{canDelete && <td><AuditDetails record={item} /></td>}<td>{onSelect && <ChevronRight size={15} className="table-chevron" />}</td>{canDelete && <td><button className="icon-button row-delete" type="button" title="Delete record" aria-label={`Delete ${item.description}`} onClick={(event) => { event.stopPropagation(); onDelete(item); }}><Trash2 size={15} /></button></td>}</tr>)}</tbody></table></div>;
 }
 
 function StatusPill({ status }) {
@@ -1946,8 +1964,9 @@ function IncomePage({ role, selectedFinancialYear, setSelectedFinancialYear }) {
     }
   }
 
-  const visible = income.filter((item) => (statusFilter === 'All' || item.status === statusFilter)
+  const filtered = income.filter((item) => (statusFilter === 'All' || item.status === statusFilter)
     && `${item.id} ${item.title} ${item.description} ${item.requestedBy} ${item.approvedBy}`.toLowerCase().includes(query.toLowerCase()));
+  const visible = role === 'admin' ? sortByLatestActivity(filtered) : filtered;
 
   return <>
     <PageHeading eyebrow="INCOME MANAGEMENT" title="Income Records" description="Submit and manage approved, pending, and rejected income records." actions={<button type="button" className="button button-primary" onClick={() => setModalIncome({})}><Plus size={16} /> Create income</button>} />
@@ -1956,20 +1975,21 @@ function IncomePage({ role, selectedFinancialYear, setSelectedFinancialYear }) {
       <FinancialYearSelect value={selectedFinancialYear} onChange={setSelectedFinancialYear} />
       <select className="select-compact" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option>All</option><option>Pending</option><option>Approved</option><option>Rejected</option></select>
     </ListToolbar>
-    <div className="panel listing-panel"><div className="table-wrap"><table className="data-table"><thead><tr><th>TITLE</th><th>FINANCIAL YEAR</th><th>QUARTER</th><th>DESCRIPTION</th><th>INCOME AMOUNT</th><th>NOTES</th><th>EVIDENCE</th><th>REQUESTED BY</th><th>STATUS</th><th>APPROVED BY</th><th>ACTIONS</th></tr></thead>
-      <tbody>{visible.map((item) => <tr key={item.id}><td><span className="activity-name"><strong>{item.title}</strong><small>{item.id}</small></span></td><td>{item.financialYear || 'Unassigned'}</td><td>{item.quarter || '—'}</td><td>{item.description || '—'}</td><td className="amount-cell">{money(item.amount)}</td><td>{item.comments || '—'}</td><td><EvidenceCount moduleName={EVIDENCE_MODULES.INCOME} referenceId={item.id} /></td><td>{item.requestedBy || '—'}</td><td><StatusPill status={item.status} /></td><td><span className="activity-name"><span>{item.approvedBy || '—'}</span>{item.approvalComments && <small>{item.approvalComments}</small>}</span></td><td><div className="row-actions">{role === 'admin' && item.status === 'Pending' && <><button className="button button-quiet" type="button" disabled={busy} onClick={() => updateStatus(item, 'Approved')}>Approve</button><button className="button button-quiet button-danger" type="button" disabled={busy} onClick={() => updateStatus(item, 'Rejected')}>Reject</button></>}{role === 'admin' ? <button className="icon-button row-menu" type="button" title="Manage income evidence" aria-label="Manage income evidence" onClick={() => setModalIncome(item)}><Paperclip size={15} /></button> : item.status === 'Pending' ? <button className="icon-button row-menu" type="button" title="Edit pending income" aria-label="Edit pending income" onClick={() => setModalIncome(item)}><Pencil size={15} /></button> : null}</div></td></tr>)}</tbody>
+    <div className="panel listing-panel"><div className="table-wrap"><table className="data-table"><thead><tr><th>TITLE</th><th>FINANCIAL YEAR</th><th>QUARTER</th><th>DESCRIPTION</th><th>INCOME AMOUNT</th><th>NOTES</th><th>EVIDENCE</th><th>REQUESTED BY</th><th>STATUS</th><th>APPROVED BY</th>{role === 'admin' && <th>RECORD AUDIT</th>}<th>ACTIONS</th></tr></thead>
+      <tbody>{visible.map((item) => <tr key={item.id}><td><span className="activity-name"><strong>{item.title}</strong><small>{item.id}</small></span></td><td>{item.financialYear || 'Unassigned'}</td><td>{item.quarter || '—'}</td><td>{item.description || '—'}</td><td className="amount-cell">{money(item.amount)}</td><td>{item.comments || '—'}</td><td><EvidenceCount moduleName={EVIDENCE_MODULES.INCOME} referenceId={item.id} /></td><td>{item.requestedBy || '—'}</td><td><StatusPill status={item.status} /></td><td><span className="activity-name"><span>{item.approvedBy || '—'}</span>{item.approvalComments && <small>{item.approvalComments}</small>}</span></td>{role === 'admin' && <td><AuditDetails record={item} /></td>}<td><div className="row-actions">{role === 'admin' && item.status === 'Pending' && <><button className="button button-quiet" type="button" disabled={busy} onClick={() => updateStatus(item, 'Approved')}>Approve</button><button className="button button-quiet button-danger" type="button" disabled={busy} onClick={() => updateStatus(item, 'Rejected')}>Reject</button></>}{role === 'admin' ? <button className="icon-button row-menu" type="button" title="Manage income evidence" aria-label="Manage income evidence" onClick={() => setModalIncome(item)}><Paperclip size={15} /></button> : item.status === 'Pending' ? <button className="icon-button row-menu" type="button" title="Edit pending income" aria-label="Edit pending income" onClick={() => setModalIncome(item)}><Pencil size={15} /></button> : null}</div></td></tr>)}</tbody>
     </table>{visible.length === 0 && <EmptyState text="No income records match these filters." />}</div></div>
     {modalIncome && <Modal title={modalIncome.id ? 'Income record' : 'Create income'} onClose={() => setModalIncome(null)}>
+      {role === 'admin' && modalIncome.id && <AuditDetails record={modalIncome} />}
       {(!modalIncome.id || modalIncome.status === 'Pending') && <form className="record-form" onSubmit={saveIncome}>
         <label>Title<input name="title" defaultValue={modalIncome.title || ''} maxLength="120" required /></label>
         <div className="form-grid"><label>Income Amount ({CURRENCY})<input name="amount" type="number" min="0.01" step="0.01" defaultValue={modalIncome.amount || ''} required /></label><label>Financial Year<select name="financialYear" defaultValue={modalIncome.financialYear || selectedFinancialYear}>{financialYearOptions().map((item) => <option key={item}>{item}</option>)}</select></label></div>
         <label>Quarter<select name="quarter" defaultValue={modalIncome.quarter || (modalIncome.incomeDate ? quarterFor(modalIncome.incomeDate) : 'Q1')}>{QUARTERS.map((quarter) => <option key={quarter} value={quarter}>{quarter}</option>)}</select></label>
         <label>Description<textarea name="description" rows="3" defaultValue={modalIncome.description || ''} /></label>
         <label>Notes<textarea name="comments" rows="2" defaultValue={modalIncome.comments || ''} /></label>
-        <EvidenceUploader ref={incomeEvidenceRef} moduleName={EVIDENCE_MODULES.INCOME} referenceId={modalIncome.id || ''} deferUpload maxFiles={2} readOnly={role !== 'admin' && modalIncome.status !== 'Pending'} />
+        <EvidenceUploader ref={incomeEvidenceRef} moduleName={EVIDENCE_MODULES.INCOME} referenceId={modalIncome.id || ''} deferUpload maxFiles={2} readOnly={role !== 'admin' && modalIncome.status !== 'Pending'} showAudit={role === 'admin'} />
         <div className="form-footer"><span>{modalIncome.id ? 'Update pending income details' : 'New records start Pending'}</span><button className="button button-primary" type="submit" disabled={busy}>{modalIncome.id ? 'Save changes' : 'Submit income'}</button></div>
       </form>}
-      {modalIncome.id && modalIncome.status !== 'Pending' && <EvidenceUploader moduleName={EVIDENCE_MODULES.INCOME} referenceId={modalIncome.id} readOnly={role !== 'admin'} maxFiles={2} />}
+      {modalIncome.id && modalIncome.status !== 'Pending' && <EvidenceUploader moduleName={EVIDENCE_MODULES.INCOME} referenceId={modalIncome.id} readOnly={role !== 'admin'} maxFiles={2} showAudit={role === 'admin'} />}
     </Modal>}
   </>;
 }
@@ -1977,17 +1997,18 @@ function IncomePage({ role, selectedFinancialYear, setSelectedFinancialYear }) {
 function ExpensesPage({ expenses, query, setQuery, selectedFinancialYear, setSelectedFinancialYear, onNew, onSelect, canDelete, onDelete, initialFilter = 'All requests' }) {
   const [filter, setFilter] = useState(initialFilter);
   useEffect(() => setFilter(initialFilter), [initialFilter]);
-  const visible = filter === 'All requests' ? expenses : expenses.filter((item) => item.status === filter);
+  const filtered = filter === 'All requests' ? expenses : expenses.filter((item) => item.status === filter);
+  const visible = canDelete ? sortByLatestActivity(filtered) : filtered;
   const pageTitle = { 'All requests': 'Expense Requests', Pending: 'Pending Approvals', Approved: 'Approved Expenses', Paid: 'Expense Payments' }[filter] || 'Expense Requests';
   return <>
     <PageHeading eyebrow="EXPENSE MANAGEMENT" title={pageTitle} description="Create requests, review decisions, and track payments." actions={<button className="button button-primary" onClick={onNew}><Plus size={16} /> New request</button>} />
     <div className="list-summary"><div><strong>{expenses.length}</strong><span> requests</span><i /><strong>{expenses.filter((item) => item.status === 'Pending').length}</strong><span> need review</span></div><button className="button button-quiet" onClick={() => setFilter(filter === 'All requests' ? 'Pending' : 'All requests')}><Filter size={15} /> {filter}</button></div>
     <ListToolbar query={query} setQuery={setQuery} placeholder="Search title, requester..."><FinancialYearSelect value={selectedFinancialYear} onChange={setSelectedFinancialYear} /></ListToolbar>
     <div className="panel listing-panel"><div className="table-wrap"><table className="data-table">
-      <thead><tr><th>EXPENSE</th><th>FINANCIAL YEAR</th><th>REQUESTED BY</th><th>AMOUNT</th><th>STATUS</th><th>APPROVED BY</th><th>EVIDENCE</th><th />{canDelete && <th>ACTIONS</th>}</tr></thead>
+      <thead><tr><th>EXPENSE</th><th>FINANCIAL YEAR</th><th>REQUESTED BY</th><th>AMOUNT</th><th>STATUS</th><th>APPROVED BY</th><th>EVIDENCE</th>{canDelete && <th>RECORD AUDIT</th>}<th />{canDelete && <th>ACTIONS</th>}</tr></thead>
       <tbody>{visible.map((item) => <tr key={item.id} onClick={() => onSelect(item)}>
         <td><span className="activity-name"><strong>{item.title || item.description}</strong><small>{item.id} · {item.expenseType || 'Uncategorized'} · {item.description || 'No description'}</small>{item.expenseTypeDetails && <small>Other expense type: {item.expenseTypeDetails}</small>}{item.paymentNumber && <small>Payment: {item.paymentNumber}</small>}</span></td>
-        <td>{item.financialYear || 'Unassigned'}</td><td>{item.owner || item.requestedBy || '—'}</td><td className="amount-cell">{money(item.amount)}</td><td><StatusPill status={item.status} /></td><td>{item.approvedBy || '—'}</td><td><EvidenceCount moduleName={EVIDENCE_MODULES.EXPENSE} referenceId={item.id} /></td><td><ChevronRight size={15} className="table-chevron" /></td>{canDelete && <td><button className="icon-button row-delete" type="button" title="Delete expense" aria-label={`Delete ${item.title || item.description}`} onClick={(event) => { event.stopPropagation(); onDelete(item); }}><Trash2 size={15} /></button></td>}
+        <td>{item.financialYear || 'Unassigned'}</td><td>{item.owner || item.requestedBy || '—'}</td><td className="amount-cell">{money(item.amount)}</td><td><StatusPill status={item.status} /></td><td>{item.approvedBy || '—'}</td><td><EvidenceCount moduleName={EVIDENCE_MODULES.EXPENSE} referenceId={item.id} /></td>{canDelete && <td><AuditDetails record={item} /></td>}<td><ChevronRight size={15} className="table-chevron" /></td>{canDelete && <td><button className="icon-button row-delete" type="button" title="Delete expense" aria-label={`Delete ${item.title || item.description}`} onClick={(event) => { event.stopPropagation(); onDelete(item); }}><Trash2 size={15} /></button></td>}
       </tr>)}</tbody>
     </table>{visible.length === 0 && <EmptyState text="No expense requests match this search." />}</div><div className="table-footer">Showing {visible.length} of {expenses.length} expense records</div></div>
   </>;
@@ -2014,8 +2035,9 @@ function QuarterlyManagementPage({ owners, financialYears, selectedFinancialYear
     }
   }, [financialYearValue, financialYears]);
 
-  const selectedOwners = phase === 'All phases' ? owners : owners.filter((owner) => owner.phase === phase);
-  const visibleOwners = selectedOwners.filter((owner) => `${owner.name || ''} ${owner.username || ''} ${owner.plotNumber || ''} ${owner.mobileNumber || owner.phone || ''}`.toLowerCase().includes(ownerQuery.toLowerCase()));
+  const selectedFinancialYearRecord = financialYears.find((item) => item.financialYear === financialYearValue);
+  const selectedOwners = sortByLatestActivity(phase === 'All phases' ? owners : owners.filter((owner) => owner.phase === phase));
+  const visibleOwners = sortByLatestActivity(selectedOwners.filter((owner) => `${owner.name || ''} ${owner.username || ''} ${owner.plotNumber || ''} ${owner.mobileNumber || owner.phone || ''}`.toLowerCase().includes(ownerQuery.toLowerCase())));
   const allVisibleSelected = visibleOwners.length > 0 && visibleOwners.every((owner) => ownerIds.includes(owner.id));
 
   function toggleOwner(ownerId) {
@@ -2043,6 +2065,7 @@ function QuarterlyManagementPage({ owners, financialYears, selectedFinancialYear
         <label>Start date<input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} /></label>
         <label>End date<input type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} /></label>
       </div>
+      {selectedFinancialYearRecord && <AuditDetails record={selectedFinancialYearRecord} />}
       <div className="form-footer"><span>{active ? `Active: FY ${active.financialYear}` : 'No active financial year'} · Selected: FY {financialYearValue}</span><button type="button" className="button button-primary" disabled={busy} onClick={() => onSave({ financialYear: financialYearValue, startDate, endDate, quarterlyAmount, status: 'Active' })}>Save & activate</button></div>
     </section>
     <section className="panel config-section">
@@ -2064,10 +2087,10 @@ function QuarterlyManagementPage({ owners, financialYears, selectedFinancialYear
         <div className="panel listing-panel quarterly-owner-table">
           <div className="table-wrap"><table className="data-table"><thead><tr>
             <th className="selection-column"><input type="checkbox" aria-label="Select all visible owners" checked={allVisibleSelected} disabled={selection !== 'multiple'} onChange={toggleVisibleOwners} /></th>
-            <th>OWNER</th><th>USER NAME</th><th>PHASE</th><th>PLOT</th><th>MOBILE</th>
+            <th>OWNER</th><th>USER NAME</th><th>PHASE</th><th>PLOT</th><th>MOBILE</th><th>RECORD AUDIT</th>
           </tr></thead><tbody>{visibleOwners.map((owner) => <tr key={owner.id} className={ownerIds.includes(owner.id) ? 'selected-owner-row' : ''} onClick={() => toggleOwner(owner.id)}>
             <td><input type={selection === 'individual' ? 'radio' : 'checkbox'} name="quarterly-owner-selection" aria-label={`Select ${owner.name}`} checked={ownerIds.includes(owner.id)} onChange={() => toggleOwner(owner.id)} onClick={(event) => event.stopPropagation()} /></td>
-            <td><span className="activity-name"><strong>{owner.name}</strong><small>{owner.id}</small></span></td><td className="mono-cell">{owner.username || '—'}</td><td>{owner.phase || '—'}</td><td>{owner.plotNumber || '—'}</td><td>{owner.mobileNumber || owner.phone || '—'}</td>
+            <td><span className="activity-name"><strong>{owner.name}</strong><small>{owner.id}</small></span></td><td className="mono-cell">{owner.username || '—'}</td><td>{owner.phase || '—'}</td><td>{owner.plotNumber || '—'}</td><td>{owner.mobileNumber || owner.phone || '—'}</td><td><AuditDetails record={owner} /></td>
           </tr>)}</tbody></table>{visibleOwners.length === 0 && <EmptyState text="No owners match this search." />}</div>
         </div>
       </div>}
@@ -2267,7 +2290,7 @@ function OwnersMaintenancePage({ payments, owners, selectedFinancialYear, setSel
     });
     return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
   };
-  const visible = payments.filter((payment) =>
+  const filtered = payments.filter((payment) =>
     `${ownerName(payment.ownerId)} ${payment.ownerId || ''}`.toLowerCase().includes(ownerQuery.trim().toLowerCase())
     && (ownerFilter === 'All owners' || ownerName(payment.ownerId) === ownerFilter)
     && (phaseFilter === 'All phases' || String(payment.phaseNumber) === phaseFilter.replace('Phase ', ''))
@@ -2277,6 +2300,7 @@ function OwnersMaintenancePage({ payments, owners, selectedFinancialYear, setSel
       : navigationFilter === 'Reminders'
         ? payment.status === 'Pending'
         : statusFilter === 'All' || payment.status === statusFilter));
+  const visible = sortByLatestActivity(filtered);
   const totalExpected = visible.reduce((sum, payment) => sum + Number(payment.paymentAmount ?? payment.amount ?? 0), 0);
   const totalCollected = visible.reduce((sum, payment) => sum + maintenancePaidAmount(payment), 0);
   const totalPending = Math.max(0, totalExpected - totalCollected);
@@ -2298,7 +2322,7 @@ function OwnersMaintenancePage({ payments, owners, selectedFinancialYear, setSel
       <select className="select-compact" aria-label="Filter by quarter" value={quarterFilter} onChange={(event) => setQuarterFilter(event.target.value)}>{['All quarters', ...QUARTERS].map((item) => <option key={item}>{item}</option>)}</select>
       <select className="select-compact" aria-label="Filter by payment status" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setNavigationFilter('All'); }}>{['All', ...STATUSES].map((item) => <option key={item}>{item}</option>)}</select>
     </ListToolbar>
-    <div className="panel listing-panel"><div className="table-wrap"><table className="data-table owners-maintenance-table"><thead><tr><th>ACTIONS</th><th>OWNER</th><th>OWNER ID</th><th>PHASE</th><th>PLOT</th><th>FINANCIAL YEAR</th><th>QUARTER</th><th>MAINTENANCE</th><th>PAID</th><th>PAYMENT DETAILS</th><th>EVIDENCE</th><th>STATUS</th></tr></thead>
+    <div className="panel listing-panel"><div className="table-wrap"><table className="data-table owners-maintenance-table"><thead><tr><th>ACTIONS</th><th>OWNER</th><th>OWNER ID</th><th>PHASE</th><th>PLOT</th><th>FINANCIAL YEAR</th><th>QUARTER</th><th>MAINTENANCE</th><th>PAID</th><th>PAYMENT DETAILS</th><th>EVIDENCE</th><th>STATUS</th><th>RECORD AUDIT</th></tr></thead>
       <tbody>{visible.map((payment) => {
         const isOwnPayment = String(payment.ownerId) === String(currentOwnerId);
         const whatsappHref = whatsappLink(payment);
@@ -2326,6 +2350,7 @@ function OwnersMaintenancePage({ payments, owners, selectedFinancialYear, setSel
         <td><span className="contact-cell">{payment.paymentDate ? shortDate(payment.paymentDate) : '—'}<small>{[payment.paymentMethod, payment.reference].filter(Boolean).join(' · ') || 'No details submitted'}</small>{payment.remarks && <small>{payment.remarks}</small>}</span></td>
         <td><EvidenceCount moduleName={EVIDENCE_MODULES.MAINTENANCE} referenceId={payment.id} /></td>
         <td><StatusPill status={payment.status} /></td>
+        <td><AuditDetails record={payment} /></td>
       </tr>;
       })}</tbody>
     </table>{visible.length === 0 && <EmptyState text="No maintenance records match these filters." />}</div></div>
@@ -2338,7 +2363,7 @@ function MaintenancePage({ payments, query, setQuery, role, selfOwnerId, selecte
   const [plotFilter, setPlotFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [ownerScope, setOwnerScope] = useState('all');
-  const visible = payments.filter((item) => {
+  const filtered = payments.filter((item) => {
     if (role === 'admin' && ownerScope === 'mine' && String(item.ownerId) !== String(selfOwnerId)) return false;
     const text = `${item.ownerId} ${item.ownerName || item.owner} ${item.title} ${item.plotNumber}`.toLowerCase();
     return text.includes(query.toLowerCase())
@@ -2348,6 +2373,7 @@ function MaintenancePage({ payments, query, setQuery, role, selfOwnerId, selecte
       && recordMatchesFinancialYear(item, selectedFinancialYear)
       && (role !== 'owner' || statusFilter === 'All' || (statusFilter === 'Completed' ? item.status === 'Paid' : ['Pending', 'Pending Approval'].includes(item.status)));
   });
+  const visible = role === 'admin' ? sortByLatestActivity(filtered) : filtered;
   const collected = visible.filter(isMaintenanceCollected).reduce((sum, item) => sum + Number(item.paymentAmount ?? item.amount), 0);
   const pending = visible.filter((item) => ['Pending', 'Pending Approval'].includes(item.status)).reduce((sum, item) => sum + Number(item.paymentAmount ?? item.amount), 0);
   return <>
@@ -2362,10 +2388,10 @@ function MaintenancePage({ payments, query, setQuery, role, selfOwnerId, selecte
       <input className="plot-filter" aria-label="Filter by plot number" placeholder="Plot number" value={plotFilter} onChange={(event) => setPlotFilter(event.target.value)} />
     </ListToolbar>
     <div className="panel listing-panel"><div className="table-wrap"><table className="data-table">
-      <thead><tr><th>OWNER</th><th>FINANCIAL YEAR</th><th>PHASE</th><th>PLOT</th><th>QUARTER</th><th>TITLE</th><th>AMOUNT</th><th>PAYMENT DETAILS</th><th>STATUS</th><th>CREATED</th>{role !== 'owner' || visible.some((item) => ['Pending', 'Pending Approval'].includes(item.status)) ? <th>ACTIONS</th> : null}</tr></thead>
+      <thead><tr><th>OWNER</th><th>FINANCIAL YEAR</th><th>PHASE</th><th>PLOT</th><th>QUARTER</th><th>TITLE</th><th>AMOUNT</th><th>PAYMENT DETAILS</th><th>STATUS</th>{role === 'admin' && <th>RECORD AUDIT</th>}{role !== 'owner' || visible.some((item) => ['Pending', 'Pending Approval'].includes(item.status)) ? <th>ACTIONS</th> : null}</tr></thead>
       <tbody>{visible.map((item) => <tr key={item.id}>
         <td><span className="activity-name"><strong>{item.ownerName || item.owner}</strong><small>{item.ownerId}</small></span></td><td>{item.financialYear || 'Unassigned'}</td><td>Phase {item.phaseNumber}</td><td>{item.plotNumber}</td><td><span className="quarter-badge">{item.quarter}</span></td><td><span className="activity-name"><strong>{item.title}</strong><EvidenceCount moduleName={EVIDENCE_MODULES.MAINTENANCE} referenceId={item.id} /></span></td><td className="amount-cell">{money(item.paymentAmount ?? item.amount)}</td>
-        <td><span className="contact-cell">{item.paymentDate ? shortDate(item.paymentDate) : '—'}<small>{[item.paymentMethod, item.reference].filter(Boolean).join(' · ') || 'No details submitted'}</small></span></td><td>{role === 'admin' ? <select className="status-select" aria-label={`Set ${item.ownerName || item.owner} ${item.quarter} status`} value={item.status} disabled={item.busy} onChange={(event) => onUpdateStatus(item, event.target.value)}>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select> : <StatusPill status={item.status} />}</td><td>{shortDate(item.createdDate || item.date)}</td>{role === 'admin' ? <td><button className="icon-button row-delete" type="button" title="Delete maintenance record" aria-label={`Delete ${item.ownerName || item.owner} ${item.quarter} maintenance`} onClick={() => onDelete(item)}><Trash2 size={15} /></button></td> : role === 'owner' && ['Pending', 'Pending Approval'].includes(item.status) ? <td><button className="icon-button row-menu" type="button" title="Update payment details" aria-label={`Update ${item.quarter} payment details`} onClick={() => onEditPayment(item)}><Pencil size={15} /></button></td> : role === 'owner' && visible.some((payment) => ['Pending', 'Pending Approval'].includes(payment.status)) ? <td /> : null}
+        <td><span className="contact-cell">{item.paymentDate ? shortDate(item.paymentDate) : '—'}<small>{[item.paymentMethod, item.reference].filter(Boolean).join(' · ') || 'No details submitted'}</small></span></td><td>{role === 'admin' ? <select className="status-select" aria-label={`Set ${item.ownerName || item.owner} ${item.quarter} status`} value={item.status} disabled={item.busy} onChange={(event) => onUpdateStatus(item, event.target.value)}>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select> : <StatusPill status={item.status} />}</td>{role === 'admin' && <td><AuditDetails record={item} /></td>}{role === 'admin' ? <td><button className="icon-button row-delete" type="button" title="Delete maintenance record" aria-label={`Delete ${item.ownerName || item.owner} ${item.quarter} maintenance`} onClick={() => onDelete(item)}><Trash2 size={15} /></button></td> : role === 'owner' && ['Pending', 'Pending Approval'].includes(item.status) ? <td><button className="icon-button row-menu" type="button" title="Update payment details" aria-label={`Update ${item.quarter} payment details`} onClick={() => onEditPayment(item)}><Pencil size={15} /></button></td> : role === 'owner' && visible.some((payment) => ['Pending', 'Pending Approval'].includes(payment.status)) ? <td /> : null}
       </tr>)}</tbody>
     </table>{visible.length === 0 && <EmptyState text="No maintenance records match these filters." />}</div><div className="table-footer">Showing {visible.length} maintenance records <span>Quarterly charge: {money(QUARTERLY_MAINTENANCE_AMOUNT)} per house</span></div></div>
   </>;
@@ -2374,8 +2400,9 @@ function MaintenancePage({ payments, query, setQuery, role, selfOwnerId, selecte
 function OwnersPage({ owners, query, setQuery, canManage, onNew, onImport, onView, onDelete }) {
   const [phaseFilter, setPhaseFilter] = useState('All phases');
   const [plotFilter, setPlotFilter] = useState('');
-  const visible = owners.filter((owner) => (phaseFilter === 'All phases' || owner.phase === phaseFilter)
+  const filtered = owners.filter((owner) => (phaseFilter === 'All phases' || owner.phase === phaseFilter)
     && String(owner.plotNumber).toLowerCase().includes(plotFilter.toLowerCase()));
+  const visible = canManage ? sortByLatestActivity(filtered) : filtered;
   return <>
     <PageHeading eyebrow="OWNER DIRECTORY" title="Owner Directory" description={canManage ? 'Manage owner details, plots, phases, and contact information.' : 'Browse owner names and plot details.'} actions={canManage ? <><button className="button button-quiet" onClick={onImport}><FileSpreadsheet size={16} /> Import Excel</button><button className="button button-primary" onClick={onNew}><Plus size={16} /> Add owner</button></> : null} />
     <div className="owner-summary"><div className="owner-summary-icon"><UsersRound size={20} /></div><div><strong>{visible.length}</strong><span> owner records</span></div><span className="owner-summary-note">{canManage ? 'Owner and secondary contacts' : 'Names, phases, and plots'}</span></div>
@@ -2384,10 +2411,10 @@ function OwnersPage({ owners, query, setQuery, canManage, onNew, onImport, onVie
       <input className="plot-filter" aria-label="Filter owners by plot" placeholder="Plot number" value={plotFilter} onChange={(event) => setPlotFilter(event.target.value)} />
     </ListToolbar>
     <div className="panel listing-panel"><div className="table-wrap"><table className="data-table owner-table">
-      <thead><tr><th>OWNER</th>{canManage && <th>USER NAME</th>}<th>ROLE</th><th>PHASE</th><th>PLOT</th>{canManage && <><th>PLOT TYPE</th><th>PRIMARY CONTACT</th><th>SECONDARY CONTACT</th><th>ADDRESS</th></>}<th /></tr></thead>
+      <thead><tr><th>OWNER</th>{canManage && <th>USER NAME</th>}<th>ROLE</th><th>PHASE</th><th>PLOT</th>{canManage && <><th>PLOT TYPE</th><th>PRIMARY CONTACT</th><th>SECONDARY CONTACT</th><th>ADDRESS</th><th>RECORD AUDIT</th></>}<th /></tr></thead>
       <tbody>{visible.map((owner) => <tr key={owner.id} onClick={() => onView(owner)}>
         <td><span className="owner-cell">{!String(owner.phone || owner.mobileNumber || '').trim() && <AlertTriangle className="missing-mobile-icon" size={15} aria-label="Mobile number missing" title="Mobile number missing" />}<span className="owner-avatar">{owner.name.split(' ').map((part) => part[0]).slice(0, 2).join('')}</span>{owner.plotType === 'Movedin' && <Home className="moved-in-icon" size={15} aria-label="Moved in" title="Moved in" />}<span className="activity-name"><strong>{owner.name}</strong><small>{owner.id}</small></span></span></td>
-        {canManage && <td className="mono-cell">{owner.username}</td>}<td>{owner.role === 'Admin' ? 'Admin' : 'Member'}</td><td>{owner.phase || '—'}</td><td>{owner.plotNumber || '—'}</td>{canManage && <><td>{owner.plotType || '—'}</td><td><span className="contact-cell">{owner.phone || '—'}<small>{owner.email || '—'}</small></span></td><td><span className="contact-cell">{owner.secondaryPhone || '—'}<small>{owner.secondaryEmail || '—'}</small></span></td><td>{owner.address || '—'}</td></>}
+        {canManage && <td className="mono-cell">{owner.username}</td>}<td>{owner.role === 'Admin' ? 'Admin' : 'Member'}</td><td>{owner.phase || '—'}</td><td>{owner.plotNumber || '—'}</td>{canManage && <><td>{owner.plotType || '—'}</td><td><span className="contact-cell">{owner.phone || '—'}<small>{owner.email || '—'}</small></span></td><td><span className="contact-cell">{owner.secondaryPhone || '—'}<small>{owner.secondaryEmail || '—'}</small></span></td><td>{owner.address || '—'}</td><td><AuditDetails record={owner} /></td></>}
         <td>{canManage ? <div className="row-actions"><button className="icon-button row-menu" aria-label={`View ${owner.name}`} title="View owner" onClick={(event) => { event.stopPropagation(); onView(owner); }}><ChevronRight size={18} /></button><button className="icon-button row-delete" type="button" title="Delete owner" aria-label={`Delete ${owner.name}`} onClick={(event) => { event.stopPropagation(); onDelete(owner); }}><Trash2 size={15} /></button></div> : null}</td>
       </tr>)}</tbody>
     </table>{visible.length === 0 && <EmptyState text="No owners match these filters." />}</div><div className="table-footer">Showing {visible.length} owner records <span>IDs are assigned by the Excel API</span></div></div>
@@ -2453,7 +2480,7 @@ function Modal({ title, onClose, children }) {
 }
 
 function OwnerDetail({ owner, maintenance = [], viewOnly = false, onEdit, onDelete }) {
-  const sortedMaintenance = [...maintenance].sort((left, right) => String(right.createdDate || '').localeCompare(String(left.createdDate || '')));
+  const sortedMaintenance = sortByLatestActivity(maintenance);
   const completedTotal = maintenance.filter(isMaintenanceCollected).reduce((sum, payment) => sum + Number(payment.paymentAmount), 0);
   const pendingTotal = maintenance.filter((payment) => ['Pending', 'Pending Approval'].includes(payment.status)).reduce((sum, payment) => sum + Number(payment.paymentAmount), 0);
   return <div className="expense-detail">
@@ -2471,14 +2498,14 @@ function OwnerDetail({ owner, maintenance = [], viewOnly = false, onEdit, onDele
       <span>Secondary email</span><strong>{owner.secondaryEmail || '—'}</strong>
       <span>Address</span><strong>{owner.address || '—'}</strong>
       <span>Move-In Date</span><strong>{owner.moveInDate ? shortDate(owner.moveInDate) : '—'}</strong>
-      <span>Created</span><strong>{shortDate(owner.createdDate)} · {owner.createdBy || '—'}</strong>
       </>}
     </div>
-    <EvidenceUploader moduleName={EVIDENCE_MODULES.OWNER} referenceId={owner.id} readOnly={viewOnly} />
+    {!viewOnly && <AuditDetails record={owner} />}
+    <EvidenceUploader moduleName={EVIDENCE_MODULES.OWNER} referenceId={owner.id} readOnly={viewOnly} showAudit={!viewOnly} />
     {!viewOnly && <section className="owner-payment-section" aria-labelledby="owner-payment-heading">
       <div className="owner-payment-heading"><div><h3 id="owner-payment-heading">Maintenance payment details</h3><p>Quarterly payment history for this owner.</p></div><span>{maintenance.length} records</span></div>
       <div className="payment-summary owner-payment-summary"><div><span>COMPLETED</span><strong>{money(completedTotal)}</strong></div><div><span>PENDING</span><strong>{money(pendingTotal)}</strong></div><div><span>QUARTERLY CHARGE</span><strong>{money(QUARTERLY_MAINTENANCE_AMOUNT)}</strong></div></div>
-      <div className="panel listing-panel owner-payment-panel"><div className="table-wrap"><table className="data-table"><thead><tr><th>FINANCIAL YEAR</th><th>QUARTER</th><th>TITLE</th><th>AMOUNT</th><th>STATUS</th><th>CREATED</th></tr></thead><tbody>{sortedMaintenance.map((payment) => <tr key={payment.id}><td>{payment.financialYear || 'Unassigned'}</td><td><span className="quarter-badge">{payment.quarter}</span></td><td>{payment.title}</td><td className="amount-cell">{money(payment.paymentAmount)}</td><td><StatusPill status={payment.status} /></td><td>{shortDate(payment.createdDate)}</td></tr>)}</tbody></table>{sortedMaintenance.length === 0 && <EmptyState text="No maintenance payment records for this owner." />}</div></div>
+      <div className="panel listing-panel owner-payment-panel"><div className="table-wrap"><table className="data-table"><thead><tr><th>FINANCIAL YEAR</th><th>QUARTER</th><th>TITLE</th><th>AMOUNT</th><th>STATUS</th><th>RECORD AUDIT</th></tr></thead><tbody>{sortedMaintenance.map((payment) => <tr key={payment.id}><td>{payment.financialYear || 'Unassigned'}</td><td><span className="quarter-badge">{payment.quarter}</span></td><td>{payment.title}</td><td className="amount-cell">{money(payment.paymentAmount)}</td><td><StatusPill status={payment.status} /></td><td><AuditDetails record={payment} /></td></tr>)}</tbody></table>{sortedMaintenance.length === 0 && <EmptyState text="No maintenance payment records for this owner." />}</div></div>
     </section>}
     {!viewOnly && <div className="detail-actions"><button className="button button-quiet button-danger" onClick={() => onDelete(owner)}><Trash2 size={15} /> Delete owner</button><button className="button button-primary" onClick={onEdit}>Edit owner details</button></div>}
   </div>;
@@ -2510,7 +2537,8 @@ function ExpenseDetail({ expense, canReview, canEditEvidence, onEdit, onUpdate, 
       <span>Approved by</span><strong>{expense.approvedBy || '—'}</strong>
       <span>Financial Year</span><strong>{expense.financialYear || 'Unassigned'}</strong>
     </div>
-    <EvidenceUploader moduleName={EVIDENCE_MODULES.EXPENSE} referenceId={expense.id} readOnly={!canEditEvidence} />
+    {canReview && <AuditDetails record={expense} />}
+    <EvidenceUploader moduleName={EVIDENCE_MODULES.EXPENSE} referenceId={expense.id} readOnly={!canEditEvidence} showAudit={canReview} />
     {canReview && expense.status === 'Approved' && upiAddress && <div className="expense-payment-link">
       {hasUpiAddress
         ? <><a className="button button-quiet" href={upiPaymentUrl}><ArrowUpRight size={15} /> Open UPI payment app</a><small>Choose Google Pay if prompted.</small></>
