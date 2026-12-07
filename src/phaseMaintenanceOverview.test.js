@@ -104,3 +104,26 @@ test('treats confirmed payments as collected', () => {
   assert.equal(overview.quarters[0].pendingOwners.length, 0);
   assert.equal(overview.quarters[0].collectedAmount, 1500);
 });
+
+test('excludes NA maintenance records from phase outstanding and owner counts', () => {
+  const overview = buildPhaseMaintenanceOverview({
+    owners: [
+      movedInOwner('OWN-1', 'Owner One', 'Phase 1', 'A-1'),
+      movedInOwner('OWN-2', 'Owner Two', 'Phase 1', 'A-2'),
+    ],
+    maintenance: [
+      { ownerId: 'OWN-1', quarter: 'Q1', status: 'NA', paymentAmount: 1500 },
+      { ownerId: 'OWN-2', quarter: 'Q1', status: 'Pending', paymentAmount: 900 },
+    ],
+    financialYear: '2026-27',
+    today: new Date(2026, 10, 30),
+  });
+
+  const q1 = overview.quarters[0];
+  assert.equal(overview.totalMovedInOwners, 2);
+  assert.equal(q1.eligibleOwnerCount, 1);
+  assert.equal(q1.pendingOwners.length, 1);
+  assert.equal(q1.expectedAmount, 900);
+  assert.equal(q1.pendingAmount, 900);
+  assert.equal(q1.phases[0].eligibleOwnerCount, 1);
+});

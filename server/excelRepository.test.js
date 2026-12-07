@@ -795,6 +795,39 @@ test('allows an Owner to submit payment details after attaching their own eviden
   });
 });
 
+test('allows an Admin to save NA without changing other maintenance records', async () => {
+  await withRepository(async (repository) => {
+    const owner = await repository.createOwner(ownerInput('Nia Roe', '+15551000041', 'Phase 2', 'B-41'), admin);
+    const q1 = (await repository.generateQuarterlyMaintenance({
+      ownerId: owner.id, phase: owner.phase, quarter: 'Q1', financialYear: '2026-27',
+    }, admin)).created[0];
+    const q2 = (await repository.generateQuarterlyMaintenance({
+      ownerId: owner.id, phase: owner.phase, quarter: 'Q2', financialYear: '2026-27',
+    }, admin)).created[0];
+    const ownerSession = {
+      id: owner.id,
+      app_metadata: { role: 'owner', ownerId: owner.id },
+    };
+
+    const updated = await repository.updateMaintenanceStatus({
+      ownerId: owner.id,
+      title: q1.title,
+      quarter: q1.quarter,
+      status: 'NA',
+    }, admin);
+    const savedRecords = await repository.getMyMaintenance(ownerSession, '2026-27');
+
+    assert.equal(updated.status, 'NA');
+    assert.equal(updated.createdDate, q1.createdDate);
+    assert.equal(updated.createdBy, q1.createdBy);
+    assert.equal(savedRecords.find((record) => record.quarter === 'Q1').status, 'NA');
+    assert.equal(savedRecords.find((record) => record.quarter === 'Q2').status, 'Pending');
+    await assert.rejects(repository.updateMaintenanceStatus({
+      ownerId: owner.id, title: q1.title, quarter: q1.quarter, status: 'Unknown',
+    }, admin), /Choose Pending, Pending Approval, Approved, Rejected, Paid, or NA/);
+  });
+});
+
 test('allows an Admin to edit payment details and evidence while marking an unpaid record Paid', async () => {
   await withRepository(async (repository) => {
     const owner = await repository.createOwner(ownerInput('Asha Dev', '+15551000045', 'Phase 1', 'A-45'), admin);

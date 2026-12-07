@@ -20,6 +20,10 @@ function isCollected(record) {
   return COLLECTED_STATUSES.includes(String(record?.status || '').trim().toLowerCase());
 }
 
+export function isMaintenanceNotApplicable(record) {
+  return String(record?.status || '').trim().toLowerCase() === 'na';
+}
+
 function isAwaitingApproval(record) {
   return String(record?.status || '').trim().toLowerCase() === 'pending approval';
 }
@@ -59,12 +63,15 @@ function summarizeOwners(owners, quarter, upcoming, quarterlyAmount) {
   const ownerRows = owners.map((owner) => {
     const record = owner.record;
     const recordAmount = Number(record?.paymentAmount ?? record?.amount);
-    const expectedAmount = Number.isFinite(recordAmount) && recordAmount > 0 ? recordAmount : quarterlyAmount;
+    const notApplicable = isMaintenanceNotApplicable(record);
+    const expectedAmount = notApplicable ? 0
+      : Number.isFinite(recordAmount) && recordAmount > 0 ? recordAmount : quarterlyAmount;
     const paidAmount = Number(record?.paidAmount);
     const collectedAmount = isCollected(record)
       ? Math.min(expectedAmount, Math.max(0, paidAmount > 0 ? paidAmount : recordAmount || expectedAmount))
       : 0;
-    const status = isCollected(record) ? 'Paid'
+    const status = notApplicable ? 'NA'
+      : isCollected(record) ? 'Paid'
       : isAwaitingApproval(record) ? 'Pending Approval'
         : upcoming ? 'Upcoming' : 'Pending';
     const pendingAmount = status === 'Upcoming' ? 0 : Math.max(0, expectedAmount - collectedAmount);
@@ -75,7 +82,7 @@ function summarizeOwners(owners, quarter, upcoming, quarterlyAmount) {
   return {
     quarter,
     isUpcoming: upcoming,
-    eligibleOwnerCount: ownerRows.length,
+    eligibleOwnerCount: ownerRows.filter((item) => item.status !== 'NA').length,
     paidOwners: ownerRows.filter((item) => item.status === 'Paid'),
     pendingOwners: ownerRows.filter((item) => item.status === 'Pending'),
     awaitingApprovalOwners: ownerRows.filter((item) => item.status === 'Pending Approval'),

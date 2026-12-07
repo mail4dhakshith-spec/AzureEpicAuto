@@ -9,7 +9,7 @@ import {
 import AuthScreen from './auth/AuthScreen.jsx';
 import { getApiUrl } from './apiUrl.js';
 import { buildMaintenanceWhatsAppMessage } from './maintenanceWhatsAppMessage.js';
-import { buildPhaseMaintenanceOverview, getCurrentFinancialQuarter, isMovedInOwner } from './phaseMaintenanceOverview.js';
+import { buildPhaseMaintenanceOverview, getCurrentFinancialQuarter, isMaintenanceNotApplicable, isMovedInOwner } from './phaseMaintenanceOverview.js';
 import EvidenceUploader, { EvidenceCount } from './EvidenceUploader.jsx';
 import { formatAuditDateTime, sortByLatestActivity } from '../shared/audit.js';
 import { EVIDENCE_MODULES, EVIDENCE_TYPES } from '../shared/evidenceModules.js';
@@ -22,7 +22,7 @@ const QUARTERLY_MAINTENANCE_AMOUNT = 1500;
 const EXPENSE_TYPES = ['Phase 1 Park', 'Phase 2 Park', 'Road', 'Phase 3 Park', 'Mandabam', 'EB Work', 'Security Payment', 'Other'];
 const PLOT_TYPES = ['Movedin', 'UnderConstruction', 'Movedout'];
 const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'];
-const STATUSES = ['Pending', 'Pending Approval', 'Approved', 'Paid'];
+const STATUSES = ['Pending', 'Pending Approval', 'Approved', 'Paid', 'NA'];
 const STORE_KEY = 'ledgerline-treasury-v1';
 const SEED = {
   owners: [
@@ -2104,6 +2104,7 @@ function maintenancePaidAmount(payment) {
 }
 
 function maintenanceBalance(payment) {
+  if (isMaintenanceNotApplicable(payment)) return 0;
   const amount = Number(payment.paymentAmount ?? payment.amount ?? 0);
   return Math.max(0, amount - maintenancePaidAmount(payment));
 }
@@ -2220,7 +2221,8 @@ function MyMaintenancePage({ payments, loading, onEditPayment, tourPaymentId = '
     &&
     (quarterFilter === 'All quarters' || payment.quarter === quarterFilter)
     && (statusFilter === 'All' || payment.status === statusFilter));
-  const total = visible.reduce((sum, payment) => sum + Number(payment.paymentAmount ?? payment.amount ?? 0), 0);
+  const total = visible.filter((payment) => !isMaintenanceNotApplicable(payment))
+    .reduce((sum, payment) => sum + Number(payment.paymentAmount ?? payment.amount ?? 0), 0);
   const paid = visible.reduce((sum, payment) => sum + maintenancePaidAmount(payment), 0);
   const pending = Math.max(0, total - paid);
   const pageTitle = receiptsOnly ? 'My Receipts' : initialView === 'Pending' ? 'Submit Payment' : initialView === 'Paid' ? 'Payment History' : 'My Maintenance';
@@ -2231,7 +2233,7 @@ function MyMaintenancePage({ payments, loading, onEditPayment, tourPaymentId = '
     <ListToolbar query="" setQuery={() => {}} placeholder="Search records...">
       <label className="financial-year-control"><span>Financial year</span><select className="select-compact" aria-label="Filter by financial year" value={financialYearFilter} onChange={(event) => setFinancialYearFilter(event.target.value)}><option value="All">All financial years</option>{financialYears.map((year) => <option key={year} value={year}>{year === 'Unassigned' ? year : `FY ${year}`}</option>)}</select></label>
       <select className="select-compact" aria-label="Filter by quarter" value={quarterFilter} onChange={(event) => setQuarterFilter(event.target.value)}>{['All quarters', ...QUARTERS].map((item) => <option key={item}>{item}</option>)}</select>
-      <select className="select-compact" aria-label="Filter by payment status" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setReceiptsOnly(false); }}>{['All', 'Pending', 'Pending Approval', 'Rejected', 'Paid', 'Approved'].map((item) => <option key={item}>{item}</option>)}</select>
+      <select className="select-compact" aria-label="Filter by payment status" value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setReceiptsOnly(false); }}>{['All', 'Pending', 'Pending Approval', 'Rejected', 'Paid', 'Approved', 'NA'].map((item) => <option key={item}>{item}</option>)}</select>
     </ListToolbar>
     <div className="panel listing-panel"><div className="table-wrap"><table className="data-table">
       <thead><tr><th>FINANCIAL YEAR</th><th>QUARTER</th><th>MAINTENANCE</th><th>PAID</th><th>BALANCE</th>{receiptsOnly && <th>RECEIPTS</th>}<th>STATUS</th><th>PAYMENT DATE</th></tr></thead>
@@ -2301,8 +2303,9 @@ function OwnersMaintenancePage({ payments, owners, selectedFinancialYear, setSel
         ? payment.status === 'Pending'
         : statusFilter === 'All' || payment.status === statusFilter));
   const visible = sortByLatestActivity(filtered);
-  const totalExpected = visible.reduce((sum, payment) => sum + Number(payment.paymentAmount ?? payment.amount ?? 0), 0);
-  const totalCollected = visible.reduce((sum, payment) => sum + maintenancePaidAmount(payment), 0);
+  const applicablePayments = visible.filter((payment) => !isMaintenanceNotApplicable(payment));
+  const totalExpected = applicablePayments.reduce((sum, payment) => sum + Number(payment.paymentAmount ?? payment.amount ?? 0), 0);
+  const totalCollected = applicablePayments.reduce((sum, payment) => sum + maintenancePaidAmount(payment), 0);
   const totalPending = Math.max(0, totalExpected - totalCollected);
   const pageTitle = {
     Pending: 'Pending Payments',
@@ -2424,7 +2427,8 @@ function OwnersPage({ owners, query, setQuery, canManage, onNew, onImport, onVie
 function LegacyReportsPage({ data, quarter, setQuarter, onExport }) {
   const selectedQuarter = quarter === 'All quarters' ? null : quarter;
   const expenses = data.expenses;
-  const payments = (data.maintenance || []).filter((item) => !selectedQuarter || item.quarter === selectedQuarter);
+  const payments = (data.maintenance || []).filter((item) => !isMaintenanceNotApplicable(item)
+    && (!selectedQuarter || item.quarter === selectedQuarter));
   const expenseTotal = expenses.reduce((sum, item) => sum + Number(item.amount), 0);
   const paymentTotal = payments.filter(isMaintenanceCollected).reduce((sum, item) => sum + Number(item.paymentAmount), 0);
   const quarters = [{ name: 'Q1', dates: 'APR — JUN', months: ['April', 'May', 'June'] }, { name: 'Q2', dates: 'JUL — SEP', months: ['July', 'August', 'September'] }, { name: 'Q3', dates: 'OCT — DEC', months: ['October', 'November', 'December'] }, { name: 'Q4', dates: 'JAN — MAR', months: ['January', 'February', 'March'] }];
@@ -2440,7 +2444,10 @@ function ReportsPage({ data, quarter, setQuarter, selectedFinancialYear, setSele
   const selectedPayments = maintenance.filter((item) => (!selectedQuarter || item.quarter === selectedQuarter) && isMaintenanceCollected(item));
   const expenseTotal = expenses.reduce((sum, item) => sum + Number(item.amount), 0);
   const maintenanceTotal = selectedPayments.reduce((sum, item) => sum + Number(item.paymentAmount), 0);
-  const pendingMaintenanceTotal = maintenance.filter((item) => (!selectedQuarter || item.quarter === selectedQuarter) && ['Pending', 'Pending Approval'].includes(item.status)).reduce((sum, item) => sum + Number(item.paymentAmount), 0);
+  const pendingMaintenanceTotal = maintenance.filter((item) => !isMaintenanceNotApplicable(item)
+    && (!selectedQuarter || item.quarter === selectedQuarter)
+    && ['Pending', 'Pending Approval'].includes(item.status))
+    .reduce((sum, item) => sum + Number(item.paymentAmount), 0);
   const quarterlyTotals = QUARTERS.map((name) => maintenance.filter((item) => item.quarter === name && isMaintenanceCollected(item)).reduce((sum, item) => sum + Number(item.paymentAmount), 0));
   const fyStart = Number(selectedFinancialYear.slice(0, 4));
   const monthlyNames = [['Apr', 'May', 'Jun'], ['Jul', 'Aug', 'Sep'], ['Oct', 'Nov', 'Dec'], ['Jan', 'Feb', 'Mar']];
@@ -2455,7 +2462,8 @@ function ReportsPage({ data, quarter, setQuarter, selectedFinancialYear, setSele
       {role === 'admin' && <div><span>PENDING APPROVALS</span><strong>{expenses.filter((item) => item.status === 'Pending').length}</strong><small>Expense requests</small></div>}
     </section>
     <div className="report-quarter-grid">{QUARTERS.map((name, index) => {
-      const quarterPayments = maintenance.filter((item) => item.quarter === name);
+      const quarterPayments = maintenance.filter((item) => item.quarter === name
+        && !isMaintenanceNotApplicable(item));
       const collected = quarterPayments.filter(isMaintenanceCollected);
       return <div className={`quarter-report-card ${selectedQuarter === name ? 'quarter-card-active' : ''}`} key={name}>
         <div className="quarter-card-head"><span>{name}</span><small>{monthlyNames[index].join(' — ').toUpperCase()}</small></div>

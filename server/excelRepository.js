@@ -11,7 +11,7 @@ import writeExcelFile from 'write-excel-file/node';
 
 export const QUARTERLY_MAINTENANCE_AMOUNT = 1500;
 export const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'];
-export const STATUSES = ['Pending', 'Pending Approval', 'Approved', 'Rejected', 'Paid'];
+export const STATUSES = ['Pending', 'Pending Approval', 'Approved', 'Rejected', 'Paid', 'NA'];
 export const PLOT_TYPES = ['Movedin', 'UnderConstruction', 'Movedout'];
 export const EXPENSE_TYPES = ['Phase 1 Park', 'Phase 2 Park', 'Road', 'Phase 3 Park', 'Mandabam', 'EB Work', 'Security Payment', 'Other'];
 
@@ -1550,7 +1550,7 @@ export class ExcelTreasuryRepository {
   async updateMaintenanceStatus({ ownerId, title, quarter, status }, user) {
     this.requireAdmin(user);
     return this.transaction((data) => {
-      if (!STATUSES.includes(status)) throw new Error('Choose Pending, Pending Approval, Approved, Rejected, or Paid.');
+      if (!STATUSES.includes(status)) throw new Error('Choose Pending, Pending Approval, Approved, Rejected, Paid, or NA.');
       const record = data.maintenance.find((item) => item.ownerId === String(ownerId) && item.title === String(title) && item.quarter === String(quarter));
       if (!record) throw new Error('Maintenance record not found.');
       assertNotOwnMaintenance(record, user);
