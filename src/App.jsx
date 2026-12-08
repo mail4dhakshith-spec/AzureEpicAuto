@@ -1009,7 +1009,7 @@ function TreasuryApp({ role, user, onSignOut }) {
       setEditingMaintenance((current) => current && String(current.id) === String(payment.id)
         ? { ...current, ...updated }
         : current);
-      notify(`Maintenance payment marked ${status.toLowerCase()}.`);
+      notify(`Maintenance status saved: ${status}.`);
       return true;
     } catch (error) {
       notify(error.message || 'Maintenance payment could not be updated.');
