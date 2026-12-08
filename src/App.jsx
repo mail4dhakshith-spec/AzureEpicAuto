@@ -312,6 +312,11 @@ function TreasuryApp({ role, user, onSignOut }) {
   const initialWorkspace = role === 'owner' || localStorage.getItem(workspaceStorageKey) === 'my-account' ? 'my-account' : 'admin';
   const [workspace, setWorkspace] = useState(initialWorkspace);
   const [data, setData] = useState(() => API_URL ? { owners: [], adminAccounts: [], expenses: [], payments: [], maintenance: [] } : readLocal());
+  const [dataLoading, setDataLoading] = useState(Boolean(API_URL));
+  const [dataLoaded, setDataLoaded] = useState(!API_URL);
+  const [dataFinancialYear, setDataFinancialYear] = useState('');
+  const [dataLoadError, setDataLoadError] = useState('');
+  const [dataRefreshKey, setDataRefreshKey] = useState(0);
   const movedInOwners = useMemo(() => (data.owners || []).filter(isMovedInOwner), [data.owners]);
   const movedInOwnerIds = useMemo(() => new Set(movedInOwners.map((owner) => String(owner.id ?? owner.ownerId))), [movedInOwners]);
   const movedInMaintenance = useMemo(() => (data.maintenance || []).filter((item) => movedInOwnerIds.has(String(item.ownerId))), [data.maintenance, movedInOwnerIds]);
@@ -346,7 +351,6 @@ function TreasuryApp({ role, user, onSignOut }) {
   const [selectedOwner, setSelectedOwner] = useState(null);
   const [editingOwner, setEditingOwner] = useState(null);
   const [periodMenu, setPeriodMenu] = useState(false);
-  const [income, setIncome] = useState([]);
   const [bankBalance, setBankBalance] = useState(null);
   const [bankBalanceLoading, setBankBalanceLoading] = useState(role === 'admin');
   const [bankBalanceLoadError, setBankBalanceLoadError] = useState('');
@@ -405,35 +409,51 @@ function TreasuryApp({ role, user, onSignOut }) {
       if (active) setMyProfileLoading(false);
     });
     return () => { active = false; };
-  }, [user.id]);
+  }, [user.id, dataRefreshKey]);
 
   useEffect(() => {
-    if (API_URL) {
-      request('bootstrap', { financialYear: selectedFinancialYear }).then((result) => setData(result.data)).catch((error) => {
-        if (/owner account|owner details row|owner id link|owner record/i.test(error.message)) {
-          onSignOut('Your Owner account is not linked to an Owner Details record. Contact an administrator.');
-        } else if (/session is invalid|session has expired/i.test(error.message)) {
-          onSignOut('Your session expired. Sign in again.');
-        } else {
-          setNotice(`Could not load the Excel workbook: ${error.message}`);
-        }
-      });
-    }
-  }, [selectedFinancialYear]);
+    if (!API_URL) return undefined;
+    let active = true;
+    setDataLoading(true);
+    setDataLoadError('');
+    request('bootstrap', { financialYear: selectedFinancialYear }).then((result) => {
+      if (active) {
+        setData(result.data);
+        setDataLoaded(true);
+        setDataFinancialYear(selectedFinancialYear);
+      }
+    }).catch((error) => {
+      if (!active) return;
+      if (/owner account|owner details row|owner id link|owner record/i.test(error.message)) {
+        onSignOut('Your Owner account is not linked to an Owner Details record. Contact an administrator.');
+      } else if (/session is invalid|session has expired/i.test(error.message)) {
+        onSignOut('Your session expired. Sign in again.');
+      } else {
+        setDataLoadError(error.message || 'The treasury workbook could not be loaded.');
+        setNotice(`Could not load the Excel workbook: ${error.message}`);
+      }
+    }).finally(() => {
+      if (active) setDataLoading(false);
+    });
+    return () => { active = false; };
+  }, [selectedFinancialYear, dataRefreshKey]);
 
   useEffect(() => {
     if (!['owner', 'admin'].includes(role) || !API_URL) {
       setMyMaintenanceLoading(false);
-      return;
+      return undefined;
     }
-    request('getMyMaintenance').then((result) => setMyMaintenancePayments(result.maintenance || [])).catch((error) => {
-      setNotice(`Could not load your maintenance records: ${error.message}`);
-    }).finally(() => setMyMaintenanceLoading(false));
-  }, [role]);
-
-  useEffect(() => {
-    if (role === 'admin') request('getIncome', { financialYear: selectedFinancialYear }).then((result) => setIncome(result.income || [])).catch(() => setIncome([]));
-  }, [role, selectedFinancialYear, busy]);
+    let active = true;
+    setMyMaintenanceLoading(true);
+    request('getMyMaintenance').then((result) => {
+      if (active) setMyMaintenancePayments(result.maintenance || []);
+    }).catch((error) => {
+      if (active) setNotice(`Could not load your maintenance records: ${error.message}`);
+    }).finally(() => {
+      if (active) setMyMaintenanceLoading(false);
+    });
+    return () => { active = false; };
+  }, [role, dataRefreshKey]);
 
   useEffect(() => {
     if (role !== 'admin') {
@@ -441,6 +461,8 @@ function TreasuryApp({ role, user, onSignOut }) {
       return undefined;
     }
     let active = true;
+    setBankBalanceLoading(true);
+    setBankBalanceLoadError('');
     request('getBankBalance').then((result) => {
       if (active) {
         setBankBalance(result.bankBalance);
@@ -452,7 +474,7 @@ function TreasuryApp({ role, user, onSignOut }) {
       if (active) setBankBalanceLoading(false);
     });
     return () => { active = false; };
-  }, [role]);
+  }, [role, dataRefreshKey]);
 
   useEffect(() => {
     if (demoMode) localStorage.setItem(STORE_KEY, JSON.stringify(data));
@@ -1233,6 +1255,12 @@ function TreasuryApp({ role, user, onSignOut }) {
         </header>
 
         <div className="page-content">
+          {dataLoading
+            ? <div className="panel profile-loading" role="status"><span className="profile-spinner" />Loading treasury data…</div>
+            : !dataLoaded || (dataLoadError && dataFinancialYear !== selectedFinancialYear)
+              ? <div className="panel profile-load-error" role="alert">{dataLoadError || 'Treasury data could not be loaded.'} <button type="button" className="button button-quiet" onClick={() => setDataRefreshKey((current) => current + 1)}>Retry</button></div>
+              : <>
+          {dataLoadError && <div className="profile-load-error" role="alert">Could not refresh treasury data: {dataLoadError} <button type="button" className="button button-quiet" onClick={() => setDataRefreshKey((current) => current + 1)}>Retry</button></div>}
           {page === 'dashboard' && role === 'admin' && !isMyAccountWorkspace && <Dashboard data={movedInData} bankBalance={bankBalance} bankBalanceLoading={bankBalanceLoading} bankBalanceError={bankBalanceLoadError} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} role={role} />}
           {page === 'my-dashboard' && isMyAccountWorkspace && <MyDashboard profile={myProfile} payments={myMaintenancePayments.filter((item) => movedInOwnerIds.has(String(item.ownerId)) && String(item.ownerId) === String(user.id))} loading={myMaintenanceLoading} onNavigate={navigateToPage} displayName={displayName} />}
           {page === 'income' && role === 'admin' && !isMyAccountWorkspace && <IncomePage role={role} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} />}
@@ -1246,6 +1274,7 @@ function TreasuryApp({ role, user, onSignOut }) {
           {page === 'my-profile' && isMyAccountWorkspace && <MyProfilePage profile={myProfile} loading={myProfileLoading} loadError={myProfileError} profileSaving={profileSaving} passwordSaving={passwordSaving} canChangePassword={Boolean(API_URL)} onSaveProfile={saveMyProfile} onChangePassword={changeMyPassword} />}
           {page === 'reports' && role === 'admin' && !isMyAccountWorkspace && <ReportsPage data={{ ...movedInData, maintenance: movedInMaintenance.filter((item) => String(item.financialYear || '').trim() === selectedFinancialYear) }} quarter={quarter} setQuarter={setQuarter} selectedFinancialYear={selectedFinancialYear} setSelectedFinancialYear={setSelectedFinancialYear} onExport={exportReport} role={role} />}
           {page === 'bank-balance' && role === 'admin' && !isMyAccountWorkspace && <BankBalancePage bankBalance={bankBalance} loading={bankBalanceLoading} loadError={bankBalanceLoadError} onSave={saveBankBalance} />}
+              </>}
         </div>
       </main>
 
@@ -1923,18 +1952,51 @@ function ListToolbar({ query, setQuery, children, placeholder = 'Search records.
 
 function IncomePage({ role, selectedFinancialYear, setSelectedFinancialYear }) {
   const [income, setIncome] = useState([]);
+  const [loadedFinancialYear, setLoadedFinancialYear] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [busy, setBusy] = useState(false);
   const [modalIncome, setModalIncome] = useState(null);
   const incomeEvidenceRef = useRef(null);
+  const incomeRequestSequence = useRef(0);
 
   async function refresh() {
-    const result = await request('getIncome', { financialYear: selectedFinancialYear });
-    setIncome(result.income || []);
+    const requestId = ++incomeRequestSequence.current;
+    setLoading(true);
+    setLoadError('');
+    try {
+      const result = await request('getIncome', { financialYear: selectedFinancialYear });
+      if (requestId === incomeRequestSequence.current) {
+        setIncome(result.income || []);
+        setLoadedFinancialYear(selectedFinancialYear);
+      }
+    } catch (error) {
+      if (requestId === incomeRequestSequence.current) setLoadError(error.message || 'Income records could not be loaded.');
+      throw error;
+    } finally {
+      if (requestId === incomeRequestSequence.current) setLoading(false);
+    }
   }
 
-  useEffect(() => { refresh().catch(() => setIncome([])); }, [selectedFinancialYear]);
+  useEffect(() => {
+    let active = true;
+    const requestId = ++incomeRequestSequence.current;
+    setLoading(true);
+    setLoadError('');
+    request('getIncome', { financialYear: selectedFinancialYear }).then((result) => {
+      if (active && requestId === incomeRequestSequence.current) {
+        setIncome(result.income || []);
+        setLoadedFinancialYear(selectedFinancialYear);
+      }
+    }).catch((error) => {
+      if (active && requestId === incomeRequestSequence.current) setLoadError(error.message || 'Income records could not be loaded.');
+    }).finally(() => {
+      if (active && requestId === incomeRequestSequence.current) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [selectedFinancialYear]);
 
   async function saveIncome(event) {
     event.preventDefault();
@@ -1969,7 +2031,8 @@ function IncomePage({ role, selectedFinancialYear, setSelectedFinancialYear }) {
     }
   }
 
-  const filtered = income.filter((item) => (statusFilter === 'All' || item.status === statusFilter)
+  const currentIncome = loadedFinancialYear === selectedFinancialYear ? income : [];
+  const filtered = currentIncome.filter((item) => (statusFilter === 'All' || item.status === statusFilter)
     && `${item.id} ${item.title} ${item.description} ${item.requestedBy} ${item.approvedBy}`.toLowerCase().includes(query.toLowerCase()));
   const visible = role === 'admin' ? sortByLatestActivity(filtered) : filtered;
 
@@ -1980,9 +2043,14 @@ function IncomePage({ role, selectedFinancialYear, setSelectedFinancialYear }) {
       <FinancialYearSelect value={selectedFinancialYear} onChange={setSelectedFinancialYear} />
       <select className="select-compact" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option>All</option><option>Pending</option><option>Approved</option><option>Rejected</option></select>
     </ListToolbar>
-    <div className="panel listing-panel"><div className="table-wrap"><table className="data-table"><thead><tr><th>TITLE</th><th>FINANCIAL YEAR</th><th>QUARTER</th><th>DESCRIPTION</th><th>INCOME AMOUNT</th><th>NOTES</th><th>EVIDENCE</th><th>REQUESTED BY</th><th>STATUS</th><th>APPROVED BY</th>{role === 'admin' && <th>RECORD AUDIT</th>}<th>ACTIONS</th></tr></thead>
+    {loadError && <div className="profile-load-error" role="alert">Income records could not be refreshed: {loadError} <button type="button" className="button button-quiet" onClick={() => refresh().catch((error) => setLoadError(error.message || 'Income records could not be loaded.'))}>Retry</button></div>}
+    {loading && currentIncome.length === 0
+      ? <div className="panel profile-loading" role="status"><span className="profile-spinner" />Loading income records…</div>
+      : !loadError || currentIncome.length > 0
+        ? <div className="panel listing-panel"><div className="table-wrap"><table className="data-table"><thead><tr><th>TITLE</th><th>FINANCIAL YEAR</th><th>QUARTER</th><th>DESCRIPTION</th><th>INCOME AMOUNT</th><th>NOTES</th><th>EVIDENCE</th><th>REQUESTED BY</th><th>STATUS</th><th>APPROVED BY</th>{role === 'admin' && <th>RECORD AUDIT</th>}<th>ACTIONS</th></tr></thead>
       <tbody>{visible.map((item) => <tr key={item.id}><td><span className="activity-name"><strong>{item.title}</strong><small>{item.id}</small></span></td><td>{item.financialYear || 'Unassigned'}</td><td>{item.quarter || '—'}</td><td>{item.description || '—'}</td><td className="amount-cell">{money(item.amount)}</td><td>{item.comments || '—'}</td><td><EvidenceCount moduleName={EVIDENCE_MODULES.INCOME} referenceId={item.id} /></td><td>{item.requestedBy || '—'}</td><td><StatusPill status={item.status} /></td><td><span className="activity-name"><span>{item.approvedBy || '—'}</span>{item.approvalComments && <small>{item.approvalComments}</small>}</span></td>{role === 'admin' && <td><AuditDetails record={item} /></td>}<td><div className="row-actions">{role === 'admin' && item.status === 'Pending' && <><button className="button button-quiet" type="button" disabled={busy} onClick={() => updateStatus(item, 'Approved')}>Approve</button><button className="button button-quiet button-danger" type="button" disabled={busy} onClick={() => updateStatus(item, 'Rejected')}>Reject</button></>}{role === 'admin' ? <button className="icon-button row-menu" type="button" title="Manage income evidence" aria-label="Manage income evidence" onClick={() => setModalIncome(item)}><Paperclip size={15} /></button> : item.status === 'Pending' ? <button className="icon-button row-menu" type="button" title="Edit pending income" aria-label="Edit pending income" onClick={() => setModalIncome(item)}><Pencil size={15} /></button> : null}</div></td></tr>)}</tbody>
     </table>{visible.length === 0 && <EmptyState text="No income records match these filters." />}</div></div>
+        : null}
     {modalIncome && <Modal title={modalIncome.id ? 'Income record' : 'Create income'} onClose={() => setModalIncome(null)}>
       {role === 'admin' && modalIncome.id && <AuditDetails record={modalIncome} />}
       {(!modalIncome.id || modalIncome.status === 'Pending') && <form className="record-form" onSubmit={saveIncome}>
