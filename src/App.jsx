@@ -14,13 +14,13 @@ import { buildPhaseMaintenanceOverview, getCurrentFinancialQuarter, isMaintenanc
 import EvidenceUploader, { EvidenceCount } from './EvidenceUploader.jsx';
 import { formatAuditDateTime, sortByLatestActivity } from '../shared/audit.js';
 import { EVIDENCE_MODULES, EVIDENCE_TYPES } from '../shared/evidenceModules.js';
+import { EXPENSE_TYPES } from '../shared/expenseTypes.js';
 
 const API_URL = getApiUrl(window.location.hostname, import.meta.env.VITE_API_URL);
 const AUTH_STORAGE_KEY = 'ssn-treasury-session-v1';
 const CURRENCY = import.meta.env.VITE_CURRENCY || 'INR';
 const DATABASE_GOOGLE_SHEET_URL = import.meta.env.VITE_DATABASE_GOOGLE_SHEET_URL || 'https://docs.google.com/spreadsheets/';
 const QUARTERLY_MAINTENANCE_AMOUNT = 1500;
-const EXPENSE_TYPES = ['Phase 1 Park', 'Phase 2 Park', 'Road', 'Phase 3 Park', 'Mandabam', 'EB Work', 'Security Payment', 'Other'];
 const PLOT_TYPES = ['Movedin', 'UnderConstruction', 'Movedout'];
 const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'];
 const STATUSES = ['Pending', 'Pending Approval', 'Approved', 'Rejected', 'Paid', 'NA'];
@@ -1327,7 +1327,7 @@ function TreasuryApp({ role, user, onSignOut }) {
         {modal === 'expense' && <form className="record-form" onSubmit={submitExpense}>
           <p className="form-intro">{editingExpense ? 'Update this pending expense request.' : 'Create an expense request for Admin review.'}</p>
           <div className="form-grid">
-            <label>Expense Type<select name="expenseType" required value={expenseTypeSelection} onChange={(event) => setExpenseTypeSelection(event.target.value)}><option value="" disabled>Select an expense type</option>{EXPENSE_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
+            <label>Expense Type<select name="expenseType" required value={expenseTypeSelection} onChange={(event) => setExpenseTypeSelection(event.target.value)}><option value="" disabled>Select an expense type</option>{editingExpense?.expenseType && !EXPENSE_TYPES.includes(editingExpense.expenseType) && <option value={editingExpense.expenseType}>{editingExpense.expenseType}</option>}{EXPENSE_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
             <label>Amount ({CURRENCY})<input name="amount" type="number" min="0.01" step="0.01" defaultValue={editingExpense?.amount || ''} placeholder="0" required /></label>
           </div>
           {expenseTypeSelection === 'Other' && <label>Other expense type<input name="expenseTypeDetails" defaultValue={editingExpense?.expenseTypeDetails || ''} maxLength="500" placeholder="Enter other expense type" required /></label>}

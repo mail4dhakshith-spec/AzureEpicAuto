@@ -5,15 +5,21 @@ import { createHash, randomUUID } from 'node:crypto';
 import { copyFile, readFile as readFileBytes, writeFile as writeFileBytes } from 'node:fs/promises';
 import { EVIDENCE_MODULES, EVIDENCE_TYPES, MAX_EVIDENCE_FILES_PER_TRANSACTION } from '../shared/evidenceModules.js';
 import { sortByLatestActivity } from '../shared/audit.js';
+import { EXPENSE_TYPES, LEGACY_EXPENSE_TYPES } from '../shared/expenseTypes.js';
 import { unzipSync, zipSync } from 'fflate';
 import readExcelFile from 'read-excel-file/node';
 import writeExcelFile from 'write-excel-file/node';
+
+export { EXPENSE_TYPES };
 
 export const QUARTERLY_MAINTENANCE_AMOUNT = 1500;
 export const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'];
 export const STATUSES = ['Pending', 'Pending Approval', 'Approved', 'Rejected', 'Paid', 'NA'];
 export const PLOT_TYPES = ['Movedin', 'UnderConstruction', 'Movedout'];
-export const EXPENSE_TYPES = ['Phase 1 Park', 'Phase 2 Park', 'Road', 'Phase 3 Park', 'Mandabam', 'EB Work', 'Security Payment', 'Other'];
+
+function isExpenseTypeAllowed(expenseType) {
+  return EXPENSE_TYPES.includes(expenseType) || LEGACY_EXPENSE_TYPES.includes(expenseType);
+}
 
 export const SHEETS = {
   owners: {
@@ -1398,7 +1404,7 @@ export class ExcelTreasuryRepository {
       const owner = data.owners.find((item) => item.ownerId === ownerId);
       if (!owner) throw Object.assign(new Error('Your account is not linked to an Owner profile.'), { status: 403 });
       const expenseType = clean(input.expenseType, 40);
-      if (!EXPENSE_TYPES.includes(expenseType)) throw new Error('Choose a valid Expense Type.');
+      if (!isExpenseTypeAllowed(expenseType)) throw new Error('Choose a valid Expense Type.');
       const expenseTypeDetails = expenseType === 'Other' ? clean(input.expenseTypeDetails, 500) : '';
       if (expenseType === 'Other' && !expenseTypeDetails) throw new Error('Enter details for the Other expense type.');
       const amount = Number(input.amount);
@@ -1435,7 +1441,7 @@ export class ExcelTreasuryRepository {
       if (expense.status !== 'Pending') throw new Error('Only pending expense requests can be edited.');
 
       const expenseType = clean(input.expenseType, 40);
-      if (!EXPENSE_TYPES.includes(expenseType)) throw new Error('Choose a valid Expense Type.');
+      if (!isExpenseTypeAllowed(expenseType)) throw new Error('Choose a valid Expense Type.');
       const expenseTypeDetails = expenseType === 'Other' ? clean(input.expenseTypeDetails, 500) : '';
       if (expenseType === 'Other' && !expenseTypeDetails) throw new Error('Enter details for the Other expense type.');
       const amount = Number(input.amount);

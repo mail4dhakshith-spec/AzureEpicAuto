@@ -285,7 +285,7 @@ test('creates unique expenses and records approvals, rejection history, and paym
     const owner = await repository.createOwner(ownerInput('Ari Nair', '+15551000010', 'Phase 1', 'A-10'), admin);
     const ownerSession = { id: owner.id, app_metadata: { role: 'owner', ownerId: owner.id } };
     await assert.rejects(repository.createExpense({ ownerId: owner.id, title: 'Other expense', amount: 100, expenseType: 'Other' }, ownerSession), /Enter details for the Other/);
-    const expense = await repository.createExpense({ ownerId: owner.id, title: 'Water pump repair', description: 'Replace motor', amount: 12500, expenseType: 'Phase 1 Park' }, ownerSession);
+    const expense = await repository.createExpense({ ownerId: owner.id, title: 'Water pump repair', description: 'Replace motor', amount: 12500, expenseType: 'Phase 1' }, ownerSession);
     assert.match(expense.id, /^EXP-/);
     assert.equal(expense.status, 'Pending');
     assert.ok(Date.parse(expense.createdDate));
@@ -320,7 +320,7 @@ test('creates unique expenses and records approvals, rejection history, and paym
     }, ownerSession), /Administrator access is required/);
     const updatedExpense = await repository.updateExpense(expense.id, {
       title: 'Revised water pump repair', description: 'Updated description', amount: 12600,
-      expenseType: 'Phase 1 Park', financialYear: '2026-27',
+      expenseType: 'Phase 1', financialYear: '2026-27',
     }, admin);
     assert.equal('attachmentFile' in updatedExpense.expense, false);
     const rejected = await repository.updateExpenseStatus(expense.id, 'Rejected', 'Missing invoice', admin);
