@@ -330,6 +330,7 @@ function TreasuryApp({ role, user, onSignOut }) {
   const [selectedMaintenancePhase, setSelectedMaintenancePhase] = useState('');
   const [selectedMaintenanceOwnerId, setSelectedMaintenanceOwnerId] = useState('');
   const [editingMaintenance, setEditingMaintenance] = useState(null);
+  const [maintenanceStatusDraft, setMaintenanceStatusDraft] = useState('');
   const [pendingPaymentTourStep, setPendingPaymentTourStep] = useState(-1);
   const [pendingPaymentTourPaymentId, setPendingPaymentTourPaymentId] = useState('');
   const [workspaceTourStep, setWorkspaceTourStep] = useState(-1);
@@ -1009,8 +1010,10 @@ function TreasuryApp({ role, user, onSignOut }) {
         ? { ...current, ...updated }
         : current);
       notify(`Maintenance payment marked ${status.toLowerCase()}.`);
+      return true;
     } catch (error) {
       notify(error.message || 'Maintenance payment could not be updated.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -1018,6 +1021,7 @@ function TreasuryApp({ role, user, onSignOut }) {
 
   function openMaintenanceEditor(payment) {
     setEditingMaintenance(payment);
+    setMaintenanceStatusDraft(payment.status);
     if (isMyAccountWorkspace && pendingPaymentTourStep === 1) setPendingPaymentTourPaymentId(payment.id);
   }
 
@@ -1333,8 +1337,8 @@ function TreasuryApp({ role, user, onSignOut }) {
             <span>Quarter</span><strong>{editingMaintenance.quarter}</strong>
             <span>Plot number</span><strong>{editingMaintenance.plotNumber || '—'}</strong>
             <span>Maintenance amount</span><strong>{money(editingMaintenance.paymentAmount ?? editingMaintenance.amount)}</strong>
-            <span>Status</span><strong>{!isMyAccountWorkspace
-              ? <select className="status-select" aria-label="Maintenance payment status" value={editingMaintenance.status} disabled={busy || String(editingMaintenance.ownerId) === String(user.id)} onChange={(event) => updateMaintenanceStatus(editingMaintenance, event.target.value)}>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select>
+            <span>Status</span><strong className="maintenance-status-control">{!isMyAccountWorkspace
+              ? <><select className="status-select" aria-label="Maintenance payment status" value={maintenanceStatusDraft} disabled={busy || String(editingMaintenance.ownerId) === String(user.id)} onChange={(event) => setMaintenanceStatusDraft(event.target.value)}>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select><button type="button" className="button button-quiet button-compact" disabled={busy || maintenanceStatusDraft === editingMaintenance.status || String(editingMaintenance.ownerId) === String(user.id)} onClick={() => updateMaintenanceStatus(editingMaintenance, maintenanceStatusDraft)}>{busy ? 'Saving…' : 'Save'}</button></>
               : <StatusPill status={editingMaintenance.status} />}</strong>
           </div>
           {!isMyAccountWorkspace && editingMaintenance.status !== 'Paid'

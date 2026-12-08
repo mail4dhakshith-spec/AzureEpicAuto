@@ -19,19 +19,25 @@ test('downloads the Drive workbook and uploads repository changes', async () => 
   const source = new ExcelTreasuryRepository(sourcePath);
   await source.initialize();
   let remoteWorkbook = await readFile(sourcePath);
+  let mediaDownloads = 0;
   const drive = {
     files: {
-      get: async () => ({ data: remoteWorkbook }),
+      get: async (params) => {
+        if (params.alt === 'media') mediaDownloads += 1;
+        return { data: remoteWorkbook };
+      },
       update: async ({ media }) => { remoteWorkbook = Buffer.from(media.body); },
     },
   };
   try {
     const repository = new GoogleDriveExcelRepository(cachePath, { drive, fileId: 'drive-file-id' });
     await repository.initialize();
+    assert.equal(mediaDownloads, 1);
     const owner = await repository.createOwner({
       username: 'drive.owner', password: 'Test-owner-password-1!', name: 'Drive Owner',
       mobileNumber: '+15551000031', email: 'drive@example.invalid', phase: 'Phase 1', plotNumber: 'A-31',
     }, admin);
+    assert.equal(mediaDownloads, 2);
     const ownerSession = { id: owner.id, app_metadata: { role: 'owner', ownerId: owner.id } };
     const expense = await repository.createExpense({
       title: 'Drive evidence test', amount: 125, expenseType: 'Road',

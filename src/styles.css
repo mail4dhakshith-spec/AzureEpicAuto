@@ -448,6 +448,7 @@ h1, h2, h3, p { margin: 0; }
 .maintenance-editable-row:focus { outline: 2px solid #78a989; outline-offset: -2px; }
 .maintenance-detail-panel { padding: 0 22px 20px; }
 .maintenance-detail-panel .detail-grid { grid-template-columns: minmax(110px, 1fr) 1.4fr; margin-top: 0; }
+.maintenance-status-control { display: flex; align-items: center; gap: 8px; }
 .maintenance-submission-form { padding: 17px 0 0; }
 .maintenance-existing-evidence { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 0; border-bottom: 1px solid #edf0eb; color: #536057; font-size: 10px; }
 .maintenance-review-note { margin-top: 14px; padding: 12px; border: 1px solid #e6e9e3; border-radius: 4px; background: #fafbf9; color: #76827a; font-size: 10px; line-height: 1.5; }

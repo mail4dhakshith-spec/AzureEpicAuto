@@ -11,31 +11,31 @@ export class GoogleDriveExcelRepository extends ExcelTreasuryRepository {
     this.fileId = fileId;
     this.evidenceBackupDirectory = backupDirectory;
     this.downloadPath = `${this.filePath}.drive-download`;
-    this.preserveCacheDuringInitialize = false;
+    this.preserveLocalWorkbook = false;
   }
 
   async initialize() {
     await this.downloadFromDrive();
-    this.preserveCacheDuringInitialize = true;
+    this.preserveLocalWorkbook = true;
     try {
       return await super.initialize();
     } finally {
-      this.preserveCacheDuringInitialize = false;
+      this.preserveLocalWorkbook = false;
       await this.cleanupCache();
     }
   }
 
   async readFile(includeEvidenceContent = false) {
-    await this.downloadFromDrive();
+    if (!this.preserveLocalWorkbook) await this.downloadFromDrive();
     try {
       return await super.readFile(includeEvidenceContent);
     } finally {
-      if (!this.preserveCacheDuringInitialize) await this.cleanupCache();
+      if (!this.preserveLocalWorkbook) await this.cleanupCache();
     }
   }
 
   async writeFile(data) {
-    await this.downloadFromDrive();
+    if (!this.preserveLocalWorkbook) await this.downloadFromDrive();
     const previousFile = await readFile(this.filePath);
     try {
       await super.writeFile(data);
@@ -48,8 +48,24 @@ export class GoogleDriveExcelRepository extends ExcelTreasuryRepository {
       await writeFile(this.filePath, previousFile).catch(() => undefined);
       throw new Error(`Could not save the Excel database to Google Drive: ${error.message}`);
     } finally {
-      if (!this.preserveCacheDuringInitialize) await this.cleanupCache();
+      if (!this.preserveLocalWorkbook) await this.cleanupCache();
     }
+  }
+
+  async transaction(update) {
+    return this.runExclusive(async () => {
+      this.preserveLocalWorkbook = true;
+      try {
+        await this.downloadFromDrive();
+        const data = await super.readFile(true);
+        const result = await update(data);
+        await this.writeFile(data);
+        return result;
+      } finally {
+        this.preserveLocalWorkbook = false;
+        await this.cleanupCache();
+      }
+    });
   }
 
   async cleanupCache() {
