@@ -346,6 +346,12 @@ test('associates centralized expense evidence without exposing content in transa
       expenseType: 'Road',
       paymentNumber: 'treasury@example',
     }, ownerSession);
+    const emptyExpense = await repository.createExpense({
+      ownerId: owner.id,
+      title: 'Community supplies',
+      amount: 500,
+      expenseType: 'Road',
+    }, ownerSession);
     const [evidence] = await addEvidence(repository, EVIDENCE_MODULES.EXPENSE, expense.id, ownerSession, 'Invoice');
     assert.equal(evidence.fileName, 'proof.pdf');
     const [listedEvidence] = await repository.getEvidence(EVIDENCE_MODULES.EXPENSE, expense.id, ownerSession);
@@ -355,7 +361,10 @@ test('associates centralized expense evidence without exposing content in transa
     const updatedExpense = (await repository.read()).expenses.find((item) => item.expenseId === expense.id);
     assert.ok(Date.parse(updatedExpense.modifiedDate));
     assert.equal(updatedExpense.modifiedBy, owner.id);
-    assert.equal((await repository.getEvidenceCounts(EVIDENCE_MODULES.EXPENSE, [expense.id], ownerSession))[expense.id], 1);
+    assert.deepEqual(await repository.getEvidenceCounts(EVIDENCE_MODULES.EXPENSE, [expense.id, emptyExpense.id], ownerSession), {
+      [expense.id]: 1,
+      [emptyExpense.id]: 0,
+    });
     assert.equal(JSON.stringify(await repository.getData(ownerSession)).includes(evidence.evidenceId), false);
     await assert.rejects(repository.getEvidence(EVIDENCE_MODULES.EXPENSE, expense.id, {
       id: 'another-owner', app_metadata: { role: 'owner', ownerId: 'another-owner' },

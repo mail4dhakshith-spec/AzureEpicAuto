@@ -724,11 +724,15 @@ export class ExcelTreasuryRepository {
     }
     const data = await this.read();
     const counts = {};
-    for (const referenceId of new Set(referenceIds.map(String))) {
+    const requestedReferences = new Set(referenceIds.map(String));
+    for (const referenceId of requestedReferences) {
       this.evidenceAccess(data, moduleName, referenceId, user);
-      counts[referenceId] = (data.evidenceMapping || [])
-        .filter((mapping) => mapping.isActive && mapping.moduleName === moduleName && mapping.referenceId === referenceId)
-        .length;
+      counts[referenceId] = 0;
+    }
+    for (const mapping of data.evidenceMapping || []) {
+      if (mapping.isActive && mapping.moduleName === moduleName && requestedReferences.has(String(mapping.referenceId))) {
+        counts[String(mapping.referenceId)] += 1;
+      }
     }
     return counts;
   }

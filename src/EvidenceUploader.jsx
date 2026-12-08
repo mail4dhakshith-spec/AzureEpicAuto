@@ -68,21 +68,66 @@ function uploadFile({ file, moduleName, referenceId, evidenceType, onProgress, m
   });
 }
 
+const pendingEvidenceCounts = new Map();
+const scheduledEvidenceCountFlushes = new Set();
+
+function scheduleEvidenceCountFlush(moduleName) {
+  if (scheduledEvidenceCountFlushes.has(moduleName)) return;
+  scheduledEvidenceCountFlushes.add(moduleName);
+  Promise.resolve().then(async () => {
+    scheduledEvidenceCountFlushes.delete(moduleName);
+    const requests = pendingEvidenceCounts.get(moduleName);
+    if (!requests?.size) return;
+    const batch = [...requests.entries()].slice(0, 500);
+    for (const [referenceId] of batch) requests.delete(referenceId);
+    if (!requests.size) pendingEvidenceCounts.delete(moduleName);
+
+    try {
+      const token = sessionToken();
+      if (!token) throw new Error('Your session has expired. Sign in again.');
+      const response = await fetch(`${API_URL}/counts`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ moduleName, referenceIds: batch.map(([referenceId]) => referenceId) }),
+      });
+      if (!response.ok) throw new Error('Evidence count unavailable.');
+      const result = await response.json();
+      for (const [referenceId, waiters] of batch) {
+        const count = result.counts?.[referenceId] || 0;
+        for (const waiter of waiters) waiter.resolve(count);
+      }
+    } catch (error) {
+      for (const [, waiters] of batch) {
+        for (const waiter of waiters) waiter.reject(error);
+      }
+    } finally {
+      if (pendingEvidenceCounts.has(moduleName)) scheduleEvidenceCountFlush(moduleName);
+    }
+  });
+}
+
+function getEvidenceCount(moduleName, referenceId) {
+  return new Promise((resolve, reject) => {
+    const key = String(referenceId);
+    let requests = pendingEvidenceCounts.get(moduleName);
+    if (!requests) {
+      requests = new Map();
+      pendingEvidenceCounts.set(moduleName, requests);
+    }
+    const waiters = requests.get(key) || [];
+    waiters.push({ resolve, reject });
+    requests.set(key, waiters);
+    scheduleEvidenceCountFlush(moduleName);
+  });
+}
+
 export function EvidenceCount({ moduleName, referenceId }) {
   const [count, setCount] = useState(null);
   useEffect(() => {
     let active = true;
-    const token = sessionToken();
-    if (!token || !referenceId) return undefined;
-    fetch(`${API_URL}/counts`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ moduleName, referenceIds: [referenceId] }),
-    }).then((response) => {
-      if (!response.ok) throw new Error('Evidence count unavailable.');
-      return response.json();
-    }).then((result) => {
-      if (active) setCount(result.counts?.[referenceId] || 0);
+    if (!referenceId) return undefined;
+    getEvidenceCount(moduleName, referenceId).then((value) => {
+      if (active) setCount(value);
     }).catch(() => {
       if (active) setCount(null);
     });

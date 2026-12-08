@@ -22,7 +22,7 @@ const QUARTERLY_MAINTENANCE_AMOUNT = 1500;
 const EXPENSE_TYPES = ['Phase 1 Park', 'Phase 2 Park', 'Road', 'Phase 3 Park', 'Mandabam', 'EB Work', 'Security Payment', 'Other'];
 const PLOT_TYPES = ['Movedin', 'UnderConstruction', 'Movedout'];
 const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'];
-const STATUSES = ['Pending', 'Pending Approval', 'Approved', 'Paid', 'NA'];
+const STATUSES = ['Pending', 'Pending Approval', 'Approved', 'Rejected', 'Paid', 'NA'];
 const STORE_KEY = 'ledgerline-treasury-v1';
 const SEED = {
   owners: [
@@ -983,6 +983,9 @@ function TreasuryApp({ role, user, onSignOut }) {
         } : current.overview;
         return { ...current, maintenance, payments: updateRecords(current.payments), overview };
       });
+      setEditingMaintenance((current) => current && String(current.id) === String(payment.id)
+        ? { ...current, ...updated }
+        : current);
       notify(`Maintenance payment marked ${status.toLowerCase()}.`);
     } catch (error) {
       notify(error.message || 'Maintenance payment could not be updated.');
@@ -1301,7 +1304,9 @@ function TreasuryApp({ role, user, onSignOut }) {
             <span>Quarter</span><strong>{editingMaintenance.quarter}</strong>
             <span>Plot number</span><strong>{editingMaintenance.plotNumber || '—'}</strong>
             <span>Maintenance amount</span><strong>{money(editingMaintenance.paymentAmount ?? editingMaintenance.amount)}</strong>
-            <span>Status</span><strong><StatusPill status={editingMaintenance.status} /></strong>
+            <span>Status</span><strong>{!isMyAccountWorkspace
+              ? <select className="status-select" aria-label="Maintenance payment status" value={editingMaintenance.status} disabled={busy || String(editingMaintenance.ownerId) === String(user.id)} onChange={(event) => updateMaintenanceStatus(editingMaintenance, event.target.value)}>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select>
+              : <StatusPill status={editingMaintenance.status} />}</strong>
           </div>
           {!isMyAccountWorkspace && editingMaintenance.status !== 'Paid'
             ? <form className="record-form maintenance-submission-form" onSubmit={submitAdminMaintenanceDetails}>
