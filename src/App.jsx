@@ -7,6 +7,7 @@ import {
   Paperclip, Trash2, UserRound, UsersRound, WalletCards, X,
 } from 'lucide-react';
 import AuthScreen from './auth/AuthScreen.jsx';
+import DeleteConfirmation from './DeleteConfirmation.jsx';
 import { getApiUrl } from './apiUrl.js';
 import { buildMaintenanceWhatsAppMessage } from './maintenanceWhatsAppMessage.js';
 import { buildPhaseMaintenanceOverview, getCurrentFinancialQuarter, isMaintenanceNotApplicable, isMovedInOwner } from './phaseMaintenanceOverview.js';
@@ -327,6 +328,8 @@ function TreasuryApp({ role, user, onSignOut }) {
   const [activeNavItem, setActiveNavItem] = useState(initialWorkspace === 'my-account' ? 'my-dashboard' : 'dashboard');
   const [openNavGroups, setOpenNavGroups] = useState(() => new Set());
   const [modal, setModal] = useState('');
+  const [deleteRequest, setDeleteRequest] = useState(null);
+  const [deleteConfirmationError, setDeleteConfirmationError] = useState('');
   const [selectedMaintenancePhase, setSelectedMaintenancePhase] = useState('');
   const [selectedMaintenanceOwnerId, setSelectedMaintenanceOwnerId] = useState('');
   const [editingMaintenance, setEditingMaintenance] = useState(null);
@@ -1084,18 +1087,35 @@ function TreasuryApp({ role, user, onSignOut }) {
     }
   }
 
-  async function deleteRecord(action, payload, confirmation, successMessage) {
-    if (!window.confirm(confirmation)) return;
+  function deleteRecord(action, payload, details, successMessage) {
+    if (busy) return;
+    setDeleteConfirmationError('');
+    setDeleteRequest({ action, payload, details, successMessage });
+  }
+
+  async function confirmDelete() {
+    if (!deleteRequest || busy) return;
+    const pendingDelete = deleteRequest;
     setBusy(true);
+    setDeleteConfirmationError('');
+    let deleted = false;
     try {
-      const result = await request(action, payload);
-      const refreshed = await request('bootstrap');
-      setData(refreshed.data);
+      const result = await request(pendingDelete.action, pendingDelete.payload);
+      deleted = true;
+      setDeleteRequest(null);
       setSelectedOwner(null);
       setSelectedExpense(null);
-      notify(typeof successMessage === 'function' ? successMessage(result) : successMessage);
+      notify(typeof pendingDelete.successMessage === 'function'
+        ? pendingDelete.successMessage(result)
+        : pendingDelete.successMessage);
+      const refreshed = await request('bootstrap');
+      setData(refreshed.data);
     } catch (error) {
-      notify(error.message || 'The record could not be deleted.');
+      if (deleted) {
+        notify(`Record deleted successfully, but the list could not be refreshed: ${error.message}`);
+      } else {
+        setDeleteConfirmationError(error.message || 'The record could not be deleted.');
+      }
     } finally {
       setBusy(false);
     }
@@ -1105,21 +1125,40 @@ function TreasuryApp({ role, user, onSignOut }) {
     return deleteRecord(
       'deleteOwner',
       { id: owner.id },
-      `Delete ${owner.name} and their linked expenses and maintenance records? This cannot be undone.`,
+      [
+        { label: 'Record type', value: 'Owner' },
+        { label: 'Name', value: owner.name },
+        { label: 'Owner ID', value: owner.id },
+        { label: 'Phase / Plot', value: `${owner.phase || '—'} / ${owner.plotNumber || '—'}` },
+        { label: 'Related records', value: 'Linked expenses and maintenance records will also be deleted.' },
+      ],
       (result) => `${owner.name} deleted with ${result.deletedExpenses} expense(s) and ${result.deletedMaintenance} maintenance record(s).`,
     );
   }
 
   function deleteExpense(expense) {
-    return deleteRecord('deleteExpense', { id: expense.id }, `Delete expense "${expense.title || expense.description}"? This cannot be undone.`, 'Expense request deleted.');
+    return deleteRecord('deleteExpense', { id: expense.id }, [
+      { label: 'Record type', value: 'Expense request' },
+      { label: 'Title', value: expense.title || expense.description },
+      { label: 'Expense ID', value: expense.id },
+      { label: 'Requested by', value: expense.owner || expense.requestedBy },
+      { label: 'Amount', value: money(expense.amount) },
+    ], 'Expense request deleted successfully.');
   }
 
   function deleteMaintenance(payment) {
     return deleteRecord(
       'deleteMaintenance',
       { ownerId: payment.ownerId, title: payment.title, quarter: payment.quarter },
-      `Delete ${payment.quarter} maintenance for ${payment.ownerName || payment.owner}? This cannot be undone.`,
-      'Maintenance record deleted.',
+      [
+        { label: 'Record type', value: 'Maintenance payment' },
+        { label: 'Owner', value: payment.ownerName || payment.owner },
+        { label: 'Financial year', value: payment.financialYear },
+        { label: 'Quarter', value: payment.quarter },
+        { label: 'Plot', value: payment.plotNumber },
+        { label: 'Amount', value: money(payment.paymentAmount ?? payment.amount) },
+      ],
+      'Maintenance record deleted successfully.',
     );
   }
 
@@ -1415,6 +1454,17 @@ function TreasuryApp({ role, user, onSignOut }) {
           localStorage.setItem(`ssn-treasury-pending-payment-tour-v1:${user.id}`, 'finished');
           setPendingPaymentTourStep(-1);
         }}
+      />}
+      {deleteRequest && <DeleteConfirmation
+        details={deleteRequest.details}
+        busy={busy}
+        error={deleteConfirmationError}
+        onCancel={() => {
+          if (busy) return;
+          setDeleteRequest(null);
+          setDeleteConfirmationError('');
+        }}
+        onConfirm={confirmDelete}
       />}
     </div>
   );

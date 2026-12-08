@@ -1,5 +1,6 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Download, Eye, FileText, Image, LoaderCircle, RotateCw, Trash2, Upload, X } from 'lucide-react';
+import DeleteConfirmation from './DeleteConfirmation.jsx';
 import { getApiUrl } from './apiUrl.js';
 import { formatAuditDateTime, sortByLatestActivity } from '../shared/audit.js';
 import { EVIDENCE_MODULES, EVIDENCE_TYPES, MAX_EVIDENCE_FILES_PER_TRANSACTION } from '../shared/evidenceModules.js';
@@ -160,6 +161,9 @@ const EvidenceUploader = forwardRef(function EvidenceUploader({
   const [dragging, setDragging] = useState(false);
   const [previewUrl, setPreviewUrl] = useState('');
   const [previewName, setPreviewName] = useState('');
+  const [deleteCandidate, setDeleteCandidate] = useState(null);
+  const [deleteError, setDeleteError] = useState('');
+  const [removing, setRemoving] = useState(false);
   const [selectedType, setSelectedType] = useState(() => defaultEvidenceType(moduleName, evidenceType));
   const inputRef = useRef(null);
   const onErrorRef = useRef(onError);
@@ -298,22 +302,40 @@ const EvidenceUploader = forwardRef(function EvidenceUploader({
     if (inputRef.current) inputRef.current.value = '';
   }
 
-  async function remove(item) {
-    if (!window.confirm(`Remove "${item.fileName}" from this transaction?`)) return;
+  function remove(item) {
+    setError('');
+    setDeleteError('');
+    setDeleteCandidate(item);
+  }
+
+  async function confirmRemove() {
+    if (!deleteCandidate || removing) return;
+    setRemoving(true);
+    setDeleteError('');
     try {
       const token = sessionToken();
-      const response = await fetch(`${API_URL}/mapping/${encodeURIComponent(item.mappingId)}`, {
+      if (!token) throw new Error('Your session has expired. Sign in again.');
+      const response = await fetch(`${API_URL}/mapping/${encodeURIComponent(deleteCandidate.mappingId)}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Evidence could not be removed.');
-      setEvidence((current) => current.filter((evidenceItem) => evidenceItem.mappingId !== item.mappingId));
+      setEvidence((current) => current.filter((evidenceItem) => evidenceItem.mappingId !== deleteCandidate.mappingId));
+      setDeleteCandidate(null);
       onRemoveSuccess?.();
-      await refresh();
+      try {
+        await refresh();
+      } catch (refreshError) {
+        const message = `Evidence was removed, but the list could not be refreshed: ${refreshError.message}`;
+        setError(message);
+        onErrorRef.current?.(refreshError);
+      }
     } catch (removeError) {
-      setError(removeError.message);
+      setDeleteError(removeError.message);
       onErrorRef.current?.(removeError);
+    } finally {
+      setRemoving(false);
     }
   }
 
@@ -393,6 +415,22 @@ const EvidenceUploader = forwardRef(function EvidenceUploader({
         <iframe title={`Preview ${previewName}`} src={previewUrl} />
       </section>
     </div>}
+    {deleteCandidate && <DeleteConfirmation
+      details={[
+        { label: 'Record type', value: 'Supporting evidence' },
+        { label: 'File name', value: deleteCandidate.fileName },
+        { label: 'File size', value: formatSize(deleteCandidate.fileSize) },
+        { label: 'Evidence ID', value: deleteCandidate.mappingId },
+      ]}
+      busy={removing}
+      error={deleteError}
+      onCancel={() => {
+        if (removing) return;
+        setDeleteCandidate(null);
+        setDeleteError('');
+      }}
+      onConfirm={confirmRemove}
+    />}
   </section>;
 });
 
