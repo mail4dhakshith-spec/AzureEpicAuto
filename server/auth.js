@@ -64,7 +64,7 @@ export function verifySessionToken(token, secret, now = Date.now()) {
   try {
     const account = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     const nowSeconds = Math.floor(now / 1000);
-    if (!account.sub || !['owner', 'admin'].includes(account.role) || !Number.isInteger(account.exp) || account.exp <= nowSeconds || account.iat > nowSeconds + 60) return null;
+    if (!account.sub || !['owner', 'admin', 'executive_member'].includes(account.role) || !Number.isInteger(account.exp) || account.exp <= nowSeconds || account.iat > nowSeconds + 60) return null;
     if (account.role === 'owner' && !account.ownerId) return null;
     return {
       id: account.sub,

@@ -100,7 +100,7 @@ test('stores the latest bank balance with timestamp and Admin attribution', asyn
       modifiedDate: '',
       modifiedBy: '',
     });
-    await assert.rejects(repository.getBankBalance(owner), /Administrator access is required/);
+    await assert.rejects(repository.getBankBalance(owner), /Admin workspace access is required/);
     await assert.rejects(repository.updateBankBalance({ bankBalance: 1200 }, owner), /Administrator access is required/);
     await assert.rejects(repository.updateBankBalance({ bankBalance: '' }, admin), /valid non-negative bank balance/);
     await assert.rejects(repository.updateBankBalance({ bankBalance: -1 }, admin), /valid non-negative bank balance/);
@@ -147,6 +147,63 @@ test('validates duplicate owners and serializes concurrent inserts', async () =>
     assert.equal('password' in (await repository.getData(admin)).owners[0], false);
     assert.equal((await repository.findOwnerByUsername('SAM.LEE'))?.ownerId, first.id);
     assert.equal(concurrent.length, 2);
+  });
+});
+
+test('Executive Member accounts can read Admin data and evidence but cannot modify records', async () => {
+  await withRepository(async (repository) => {
+    const owner = await repository.createOwner(ownerInput('Nia Roe', '+15551000051', 'Phase 2', 'B-51'), admin);
+    const executive = await repository.createOwner({
+      ...ownerInput('Eli Roe', '+15551000052', '', ''),
+      role: 'Executive Member',
+      moveInDate: '',
+    }, admin);
+    const workbook = await readExcelFile(repository.filePath);
+    const ownerSheet = workbook.find((sheet) => sheet.sheet === SHEETS.owners.name);
+    const plotTypeColumn = ownerSheet.data[0].indexOf('PlotType');
+    ownerSheet.data = ownerSheet.data.map((row) => row.filter((_, index) => index !== plotTypeColumn));
+    await writeExcelFile(workbook).toFile(repository.filePath);
+    await repository.initialize();
+    assert.equal((await repository.findAccountByMobileNumber(executive.phone)).role, 'Executive Member');
+    const ownerSession = { id: owner.id, app_metadata: { role: 'owner', ownerId: owner.id } };
+    const executiveSession = { id: executive.id, app_metadata: { role: 'executive_member', ownerId: executive.id } };
+    const generated = await repository.generateQuarterlyMaintenance({
+      ownerIds: [owner.id, executive.id],
+      quarter: 'Q1',
+      financialYear: '2026-27',
+    }, admin);
+    assert.equal(generated.created.length, 1);
+    assert.equal(generated.created[0].ownerId, owner.id);
+    await repository.createIncome({
+      title: 'Community donation',
+      amount: 250,
+      financialYear: '2026-27',
+      quarter: 'Q1',
+    }, ownerSession);
+    await repository.updateBankBalance({ bankBalance: 1200 }, admin);
+    await addEvidence(repository, EVIDENCE_MODULES.OWNER, owner.id, admin);
+
+    const executiveData = await repository.getData(executiveSession, '2026-27');
+    assert.equal(executiveData.ownerCount, 1);
+    assert.equal(executiveData.owners.length, 2);
+    assert.equal(executiveData.owners.find((item) => item.id === executive.id).role, 'Executive Member');
+    assert.equal((await repository.getIncome(executiveSession, '2026-27')).length, 1);
+    assert.equal((await repository.getBankBalance(executiveSession)).bankBalance, 1200);
+    assert.equal((await repository.getEvidence(EVIDENCE_MODULES.OWNER, owner.id, executiveSession)).length, 1);
+
+    await assert.rejects(repository.createOwner(ownerInput('Blocked Owner', '+15550000053', 'Phase 1', 'A-53'), executiveSession), { status: 403 });
+    await assert.rejects(repository.updateOwner(owner.id, { ...owner, name: 'Blocked update' }, executiveSession), { status: 403 });
+    await assert.rejects(repository.deleteOwner(owner.id, executiveSession), { status: 403 });
+    await assert.rejects(repository.createIncome({ title: 'Blocked income', amount: 10, financialYear: '2026-27', quarter: 'Q1' }, executiveSession), { status: 403 });
+    await assert.rejects(repository.createExpense({ title: 'Blocked expense', amount: 10 }, executiveSession), { status: 403 });
+    await assert.rejects(repository.updateBankBalance({ bankBalance: 900 }, executiveSession), { status: 403 });
+    await assert.rejects(repository.addEvidence({
+      moduleName: EVIDENCE_MODULES.OWNER,
+      referenceId: owner.id,
+      evidenceType: 'Payment evidence',
+      prepared: [],
+      user: executiveSession,
+    }), { status: 403 });
   });
 });
 

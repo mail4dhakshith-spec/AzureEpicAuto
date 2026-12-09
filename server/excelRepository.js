@@ -80,7 +80,16 @@ function normalizedText(value) {
 }
 
 function normalizedRole(value) {
-  return normalizedText(value) === 'admin' ? 'Admin' : 'Member';
+  const role = normalizedText(value);
+  if (role === 'admin') return 'Admin';
+  if (role === 'executive member' || role === 'executive_member') return 'Executive Member';
+  return 'Member';
+}
+
+function rejectExecutiveMemberWrite(user) {
+  if (user?.app_metadata?.role === 'executive_member') {
+    throw Object.assign(new Error('Executive Member accounts have read-only access.'), { status: 403 });
+  }
 }
 
 function clean(value, maxLength = 500) {
@@ -543,7 +552,7 @@ export class ExcelTreasuryRepository {
       const evidenceContentHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.evidenceContent.name)?.data[0] || []).map((value) => String(value ?? '').trim());
       const evidenceMappingHeaders = (workbook.find((sheet) => sheet.sheet === SHEETS.evidenceMapping.name)?.data[0] || []).map((value) => String(value ?? '').trim());
       for (const owner of data.owners) {
-        owner.role = String(owner.role || '').trim().toLowerCase() === 'admin' ? 'Admin' : 'Member';
+        owner.role = normalizedRole(owner.role);
       }
       for (const expense of data.expenses) {
         expense.financialYear = String(expense.financialYear || '').trim() || financialYearFromDate(expense.createdDate);
@@ -656,8 +665,12 @@ export class ExcelTreasuryRepository {
     const role = String(user.app_metadata?.role || '');
     const ownerId = String(user.app_metadata?.ownerId || user.id || '');
     const scopeOwnerId = evidenceOwnerId(data, moduleName, record);
-    if (role !== 'admin' && (role !== 'owner' || !ownerId || ownerId !== scopeOwnerId)) {
+    const hasAdminReadAccess = role === 'admin' || role === 'executive_member';
+    if (!hasAdminReadAccess && (role !== 'owner' || !ownerId || ownerId !== scopeOwnerId)) {
       throw Object.assign(new Error('You do not have access to this transaction evidence.'), { status: 403 });
+    }
+    if (write && role === 'executive_member') {
+      throw Object.assign(new Error('Executive Member accounts have read-only access.'), { status: 403 });
     }
     if (write && (role !== 'admin' && !canWriteModuleEvidence(moduleName, record))) {
       throw Object.assign(new Error('Evidence cannot be changed for this transaction in its current status.'), { status: 403 });
@@ -928,7 +941,8 @@ export class ExcelTreasuryRepository {
     const filteredExpenses = selectedFinancialYear
       ? data.expenses.filter((item) => String(item.financialYear || '').trim() === selectedFinancialYear || (!item.financialYear && financialYearFromDate(item.createdDate || item.submittedAt) === selectedFinancialYear))
       : data.expenses;
-    const isAdmin = user.app_metadata.role === 'admin';
+    const isAdmin = ['admin', 'executive_member'].includes(user.app_metadata.role);
+    const adminOwnerRecords = ownerRecords.filter((owner) => owner.role !== 'Executive Member');
     const memberData = {
       ...data,
       owners: isAdmin ? sortByLatestActivity(ownerRecords) : ownerRecords,
@@ -936,7 +950,7 @@ export class ExcelTreasuryRepository {
       expenses: isAdmin ? sortByLatestActivity(filteredExpenses) : filteredExpenses,
     };
     if (isAdmin) {
-      const overview = this.toOverviewData(memberData);
+      const overview = this.toOverviewData({ ...memberData, owners: adminOwnerRecords });
       const financialSummary = buildAdminFinancialSummary({
         maintenance: filteredMaintenance,
         income: data.income || [],
@@ -956,7 +970,7 @@ export class ExcelTreasuryRepository {
       return {
         ...this.toClientData(memberData),
         adminAccounts: [],
-        ownerCount: ownerRecords.length,
+        ownerCount: adminOwnerRecords.length,
         financialYears: data.financialYears || [],
         financialSummary,
         overview,
@@ -1010,8 +1024,10 @@ export class ExcelTreasuryRepository {
   }
 
   async createOwner(input, user) {
+    rejectExecutiveMemberWrite(user);
     return this.transaction(async (data) => {
       const password = storeOwnerPassword(input.password);
+      const role = clean(input.role, 40) === 'Executive Member' ? 'Executive Member' : 'Member';
       const owner = {
         ownerId: nextId('OWN', 'ownerId', data.owners),
         username: clean(input.username, 32).toLowerCase(),
@@ -1028,7 +1044,7 @@ export class ExcelTreasuryRepository {
         plotType: clean(input.plotType, 40),
         createdDate: new Date().toISOString(),
         createdBy: actorName(user),
-        role: 'Member',
+        role,
       };
       if (owner.plotType && !PLOT_TYPES.includes(owner.plotType)) throw new Error('Choose Movedin, UnderConstruction, or Movedout as the plot type.');
       this.validateOwner(owner, data.owners);
@@ -1038,12 +1054,16 @@ export class ExcelTreasuryRepository {
   }
 
   async updateOwner(ownerId, input, user = {}) {
+    rejectExecutiveMemberWrite(user);
     return this.transaction(async (data) => {
       const index = data.owners.findIndex((owner) => owner.ownerId === String(ownerId));
       if (index < 0) throw new Error('Owner not found.');
       const current = data.owners[index];
       const updated = {
         ...current,
+        role: current.role === 'Admin'
+          ? 'Admin'
+          : clean(input.role, 40) === 'Executive Member' ? 'Executive Member' : 'Member',
         username: clean(input.username, 32).toLowerCase(),
         name: clean(input.name, 120),
         mobileNumber: clean(input.mobileNumber, 24),
@@ -1080,6 +1100,7 @@ export class ExcelTreasuryRepository {
   }
 
   async updateMyProfile(input, user) {
+    rejectExecutiveMemberWrite(user);
     const ownerId = authenticatedOwnerId(user);
     return this.transaction((data) => {
       const index = data.owners.findIndex((owner) => owner.ownerId === ownerId);
@@ -1108,6 +1129,7 @@ export class ExcelTreasuryRepository {
   }
 
   async changeMyPassword({ currentPassword, newPassword, confirmPassword }, user) {
+    rejectExecutiveMemberWrite(user);
     const ownerId = authenticatedOwnerId(user);
     return this.transaction(async (data) => {
       const owner = data.owners.find((item) => item.ownerId === ownerId);
@@ -1122,6 +1144,7 @@ export class ExcelTreasuryRepository {
   }
 
   async deleteOwner(ownerId, user = {}) {
+    rejectExecutiveMemberWrite(user);
     return this.transaction((data) => {
       const index = data.owners.findIndex((owner) => owner.ownerId === String(ownerId));
       if (index < 0) throw new Error('Owner not found.');
@@ -1148,6 +1171,7 @@ export class ExcelTreasuryRepository {
   }
 
   async importOwners(inputs, user) {
+    rejectExecutiveMemberWrite(user);
     return this.transaction(async (data) => {
       if (!Array.isArray(inputs) || !inputs.length) throw new Error('The workbook contains no owner rows.');
       const imported = [];
@@ -1180,9 +1204,14 @@ export class ExcelTreasuryRepository {
   }
 
   validateOwner(owner, others, { skipUsernameDuplicate = false } = {}) {
-    if (!owner.username || !owner.name || !owner.mobileNumber || !owner.phase || !owner.plotNumber) throw new Error('Username, name, mobile, phase, and plot number are required.');
+    const isExecutiveMember = owner.role === 'Executive Member';
+    if (!owner.username || !owner.name || !owner.mobileNumber || (!isExecutiveMember && (!owner.phase || !owner.plotNumber))) {
+      throw new Error(isExecutiveMember
+        ? 'Username, name, and mobile number are required.'
+        : 'Username, name, mobile, phase, and plot number are required.');
+    }
     if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(owner.username)) throw new Error('Username must be 3–32 letters, numbers, dots, underscores, or hyphens.');
-    if (!PHASES.includes(owner.phase)) throw new Error('Choose Phase 1, Phase 2, or Phase 3.');
+    if (owner.phase && !PHASES.includes(owner.phase)) throw new Error('Choose Phase 1, Phase 2, or Phase 3.');
     if (!/^\+?[\d\s()-]{8,24}$/.test(owner.mobileNumber)) throw new Error('Enter a valid mobile number.');
     if (owner.secondaryMobileNumber && !/^\+?[\d\s()-]{8,24}$/.test(owner.secondaryMobileNumber)) throw new Error('Enter a valid secondary mobile number.');
     if (owner.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(owner.email)) throw new Error('Enter a valid email address.');
@@ -1190,14 +1219,14 @@ export class ExcelTreasuryRepository {
     const mobile = normalizedPhone(owner.mobileNumber);
     if (!skipUsernameDuplicate && others.some((item) => normalizedText(item.username) === owner.username)) throw new Error('That username is already assigned to an Owner.');
     if (others.some((item) => normalizedPhone(item.mobileNumber) === mobile)) throw new Error('That mobile number is already assigned to an Owner.');
-    const plot = `${normalizedText(owner.phase)}:${normalizedText(owner.plotNumber)}`;
-    if (others.some((item) => `${normalizedText(item.phase)}:${normalizedText(item.plotNumber)}` === plot)) throw new Error('That plot already has an Owner record.');
+    const plot = owner.phase && owner.plotNumber ? `${normalizedText(owner.phase)}:${normalizedText(owner.plotNumber)}` : '';
+    if (plot && others.some((item) => `${normalizedText(item.phase)}:${normalizedText(item.plotNumber)}` === plot)) throw new Error('That plot already has an Owner record.');
   }
 
   async findAccountByUsername(username, role) {
     const data = await this.read();
     const lookup = normalizedText(username);
-    const expectedRole = role === 'admin' ? 'Admin' : 'Member';
+    const expectedRole = role === 'admin' ? 'Admin' : role === 'executive_member' ? 'Executive Member' : 'Member';
     const accounts = data.owners.filter((owner) => owner.role === expectedRole && normalizedText(owner.username) === lookup);
     return accounts.length === 1 ? accounts[0] : null;
   }
@@ -1213,8 +1242,14 @@ export class ExcelTreasuryRepository {
     if (user?.app_metadata?.role !== 'admin') throw Object.assign(new Error('Administrator access is required.'), { status: 403 });
   }
 
+  requireAdminRead(user) {
+    if (!['admin', 'executive_member'].includes(user?.app_metadata?.role)) {
+      throw Object.assign(new Error('Admin workspace access is required.'), { status: 403 });
+    }
+  }
+
   async getBankBalance(user) {
-    this.requireAdmin(user);
+    this.requireAdminRead(user);
     const [record] = (await this.read()).bankBalance || [];
     const balance = Number(record?.bankBalance);
     return {
@@ -1315,13 +1350,15 @@ export class ExcelTreasuryRepository {
 
   async getIncome(user, selectedFinancialYear = '') {
     const data = await this.read();
+    const hasAdminReadAccess = ['admin', 'executive_member'].includes(user.app_metadata.role);
     const income = data.income.filter((item) => (!selectedFinancialYear || item.financialYear === selectedFinancialYear)
-      && (user.app_metadata.role === 'admin' || item.requestedBy === String(user.app_metadata.ownerId || user.id)));
+      && (hasAdminReadAccess || item.requestedBy === String(user.app_metadata.ownerId || user.id)));
     const records = income.map((item) => ({ ...item, id: item.incomeId }));
-    return user.app_metadata.role === 'admin' ? sortByLatestActivity(records) : records;
+    return hasAdminReadAccess ? sortByLatestActivity(records) : records;
   }
 
   async createIncome(input, user) {
+    rejectExecutiveMemberWrite(user);
     return this.transaction((data) => {
       data.income = data.income || [];
       const title = clean(input.title, 120);
@@ -1356,6 +1393,7 @@ export class ExcelTreasuryRepository {
   }
 
   async updateIncome(incomeId, input, user) {
+    rejectExecutiveMemberWrite(user);
     return this.transaction((data) => {
       const record = (data.income || []).find((item) => item.incomeId === String(incomeId));
       if (!record) throw new Error('Income record not found.');
@@ -1399,6 +1437,7 @@ export class ExcelTreasuryRepository {
   }
 
   async createExpense(input, user) {
+    rejectExecutiveMemberWrite(user);
     return this.transaction((data) => {
       const ownerId = authenticatedOwnerId(user);
       const owner = data.owners.find((item) => item.ownerId === ownerId);
@@ -1464,6 +1503,7 @@ export class ExcelTreasuryRepository {
   }
 
   async updateExpenseStatus(expenseId, status, comment, user, preparedEvidence = []) {
+    this.requireAdmin(user);
     return this.transaction((data) => {
       const expense = data.expenses.find((item) => item.expenseId === String(expenseId));
       if (!expense) throw new Error('Expense request not found.');
@@ -1493,7 +1533,8 @@ export class ExcelTreasuryRepository {
     });
   }
 
-  async deleteExpense(expenseId) {
+  async deleteExpense(expenseId, user) {
+    rejectExecutiveMemberWrite(user);
     return this.transaction((data) => {
       const index = data.expenses.findIndex((item) => item.expenseId === String(expenseId));
       if (index < 0) throw new Error('Expense request not found.');
@@ -1512,7 +1553,7 @@ export class ExcelTreasuryRepository {
       const configured = (data.financialYears || []).find((item) => item.financialYear === fy && item.status === 'Active');
       const amount = Number(configured?.quarterlyAmount || quarterlyAmount || QUARTERLY_MAINTENANCE_AMOUNT);
       if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter a valid quarterly maintenance amount.');
-      let selected = data.owners;
+      let selected = data.owners.filter((owner) => owner.role !== 'Executive Member');
       if (ownerId) {
         const individual = selected.find((item) => String(item.ownerId) === String(ownerId));
         if (!individual) throw new Error('Select a valid Owner.');
@@ -1635,6 +1676,7 @@ export class ExcelTreasuryRepository {
     reference,
     remarks,
   }, user) {
+    rejectExecutiveMemberWrite(user);
     return this.transaction((data) => {
       const ownerId = String(user.app_metadata.ownerId || user.id || '');
       if (!ownerId) throw Object.assign(new Error('No Owner ID is linked to this account.'), { status: 403 });

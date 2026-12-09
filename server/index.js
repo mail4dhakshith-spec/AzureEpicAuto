@@ -9,6 +9,7 @@ import { ExcelTreasuryRepository } from './excelRepository.js';
 import { createGoogleDrive } from './googleDrive.js';
 import { GoogleDriveExcelRepository } from './googleDriveExcelRepository.js';
 import { createSessionToken, verifyPassword, verifySessionToken } from './auth.js';
+import { enforceExecutiveEvidenceReadOnly, enforceExecutiveReadOnly, requireAdminRead } from './authorization.js';
 import { EvidenceService, MAX_EVIDENCE_FILES_PER_UPLOAD } from './evidenceService.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -176,7 +177,8 @@ async function signIn(request, response) {
     if (!allowOwnerLogin(request, limitKey)) return sendJson(response, 429, { error: 'Too many sign-in attempts. Try again later.' });
     const storedAccount = await repository.findAccountByMobileNumber(mobileNumber);
     if (!storedAccount || !await verifyPassword(password, storedAccount.password)) return sendJson(response, 401, { error: 'Mobile number or password is incorrect.' });
-    const role = String(storedAccount.role || '').trim().toLowerCase() === 'admin' ? 'admin' : 'owner';
+    const storedRole = String(storedAccount.role || '').trim().toLowerCase();
+    const role = storedRole === 'admin' ? 'admin' : storedRole === 'executive member' || storedRole === 'executive_member' ? 'executive_member' : 'owner';
     const account = {
       id: storedAccount.ownerId,
       username: storedAccount.username,
@@ -257,6 +259,7 @@ async function evidenceApi(request, response) {
   try {
     const user = await verifyUser(request);
     const url = new URL(request.url, 'http://localhost');
+    enforceExecutiveEvidenceReadOnly(user, request.method, url.pathname);
     let match = url.pathname.match(/^\/api\/evidence\/module\/([^/]+)\/([^/]+)$/);
     if (request.method === 'GET' && match) {
       const [ , moduleName, referenceId ] = match.map((value, index) => index ? decodeURIComponent(value) : value);
@@ -327,13 +330,14 @@ async function api(request, response) {
   try {
     const user = await verifyUser(request);
     const body = await readJson(request);
+    enforceExecutiveReadOnly(user, body.action);
     let result;
     switch (body.action) {
       case 'bootstrap':
         result = { data: await repository.getData(user, body.financialYear || '') };
         break;
       case 'getBankBalance':
-        requireAdmin(user);
+        requireAdminRead(user);
         result = { bankBalance: await repository.getBankBalance(user) };
         break;
       case 'updateBankBalance':
@@ -359,7 +363,7 @@ async function api(request, response) {
         result = { income: await repository.updateIncomeStatus(body.id, body.status, body.comments, user) };
         break;
       case 'getOwnersMaintenance':
-        requireAdmin(user);
+        requireAdminRead(user);
         result = { maintenance: await repository.getOwnersMaintenance(body.financialYear || '') };
         break;
       case 'createOwner':
@@ -403,7 +407,7 @@ async function api(request, response) {
       }
       case 'deleteExpense':
         requireAdmin(user);
-        result = { deletedExpense: await repository.deleteExpense(body.id) };
+        result = { deletedExpense: await repository.deleteExpense(body.id, user) };
         break;
       case 'saveFinancialYear':
         requireAdmin(user);

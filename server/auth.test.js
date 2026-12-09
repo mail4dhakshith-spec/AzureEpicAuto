@@ -39,4 +39,6 @@ test('signs role-bound sessions and rejects expiry or tampering', () => {
   assert.equal(verifySessionToken(`${token}x`, secret, now), null);
   assert.equal(verifySessionToken(token, secret, now + 9 * 60 * 60 * 1000), null);
   assert.equal(verifySessionToken(token, `${secret}different`, now), null);
+  const executiveToken = createSessionToken({ ...account, role: 'executive_member' }, secret, now);
+  assert.equal(verifySessionToken(executiveToken, secret, now).app_metadata.role, 'executive_member');
 });

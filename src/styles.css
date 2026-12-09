@@ -74,6 +74,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .breadcrumb span { color: #34413b; font-weight: 600; }
 .topbar-right { gap: 18px; }
 .connection-state { display: flex; align-items: center; gap: 7px; color: #66716b; font-size: 10px; }
+.read-only-mode-indicator { padding: 5px 9px; border: 1px solid #e8dfb8; border-radius: 20px; background: #fff9e6; color: #80621e; font-size: 9px; font-weight: 700; letter-spacing: .35px; white-space: nowrap; }
 .connection-dot { width: 6px; height: 6px; border-radius: 50%; background: #47a57b; }
 .demo-dot { background: #c28a36; }
 .notification-button { position: relative; }
